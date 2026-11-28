@@ -5,6 +5,7 @@ Actions: info, modules_list, rotate_keys, change_interval, uninstall, update, re
 import asyncio
 import base64
 import ctypes.util
+import hashlib
 import os
 import platform
 import subprocess
@@ -164,15 +165,45 @@ Remove-Item -Path '$env:APPDATA\\Microsoft\\Windows\\Start Menu\\Programs\\Start
 
 
 async def _update(params: Dict[str, Any] = None) -> Dict[str, Any]:
+    """Update agent binary — supports inline base64, URL download, signature verification, and rollback."""
+    params = params or {}
     new_binary_b64 = params.get("binary_b64")
-    if not new_binary_b64:
-        return {"success": False, "error": "binary_b64 required"}
+    download_url = params.get("url")
+    signature_b64 = params.get("signature_b64")
+    public_key_b64 = params.get("public_key_b64")
+    rollback_on_fail = params.get("rollback", True)
+
+    if not new_binary_b64 and not download_url:
+        return {"success": False, "error": "binary_b64 or url required"}
 
     try:
-        new_binary = base64.b64decode(new_binary_b64)
+        if download_url:
+            # Download from URL
+            import urllib.request
+            req = urllib.request.Request(download_url, headers={"User-Agent": "c2-agent/1.0"})
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                new_binary = resp.read()
+        else:
+            new_binary = base64.b64decode(new_binary_b64)
     except Exception as exc:
-        return {"success": False, "error": f"Invalid base64: {exc}"}
+        return {"success": False, "error": f"Failed to obtain binary: {exc}"}
 
+    if not new_binary or len(new_binary) < 1024:
+        return {"success": False, "error": "Binary too small (< 1KB), refusing to install"}
+
+    # Verify signature if provided
+    if signature_b64 and public_key_b64:
+        try:
+            from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+            from cryptography.hazmat.primitives import hashes
+            from cryptography.hazmat.primitives.asymmetric import utils as asym_utils
+            sig = base64.b64decode(signature_b64)
+            pub = Ed25519PublicKey.from_public_bytes(base64.b64decode(public_key_b64))
+            pub.verify(sig, new_binary)
+        except Exception as exc:
+            return {"success": False, "error": f"Signature verification failed: {exc}"}
+
+    # Install with rollback
     exe = Path(sys.argv[0]).resolve()
     backup = exe.with_suffix(".bak")
     try:
@@ -180,11 +211,30 @@ async def _update(params: Dict[str, Any] = None) -> Dict[str, Any]:
             exe.rename(backup)
         exe.write_bytes(new_binary)
         os.chmod(exe, 0o755)
-        return {"success": True, "action": "update", "backup": str(backup), "note": "Agent updated. Restart required."}
+
+        # Verify new binary is runnable
+        verify = await asyncio.create_subprocess_exec(
+            str(exe), "--version",
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+        )
+        await asyncio.wait_for(verify.communicate(), timeout=10)
+
+        # Cleanup old backup
+        if backup.exists():
+            backup.unlink()
+        return {
+            "success": True,
+            "action": "update",
+            "bytes": len(new_binary),
+            "sha256": hashlib.sha256(new_binary).hexdigest(),
+            "verified": verify.returncode == 0,
+        }
     except Exception as exc:
         if backup.exists() and not exe.exists():
             backup.rename(exe)
-        return {"success": False, "error": str(exc)}
+        if not rollback_on_fail and exe.exists():
+            exe.unlink(missing_ok=True)
+        return {"success": False, "error": str(exc), "rolled_back": rollback_on_fail}
 
 
 async def _restart(params: Dict[str, Any] = None) -> Dict[str, Any]:

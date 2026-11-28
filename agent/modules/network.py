@@ -75,42 +75,79 @@ async def _local_cidrs_windows() -> Dict[str, Any]:
 
 
 async def _scan_windows(params: Dict[str, Any]) -> Dict[str, Any]:
-    """Network scan via PowerShell (ARP table, NetBIOS, port scan)."""
+    """Network scan via PowerShell (ARP table, async port scan)."""
     target = params.get("target", "192.168.1.0/24")
-    ports = params.get("ports", "445,139,3389,5985,5986,443,80")
+    ports_str = params.get("ports", "22,80,443,445,139,3389,5985,5986,8080,8443")
+    timeout_ms = int(float(params.get("timeout", 1.0)) * 1000)
 
     ps = f"""
-# ARP scan
-$arp = arp -a | Select-String -Pattern "dynamic" | ForEach-Object {{
-    $parts = $_ -split '\\s+'
-    [PSCustomObject]@{{ IP = $parts[1]; MAC = $parts[2]; Type = $parts[3] }}
-}} | ConvertTo-Json
-
-# Port scan
-$ports = {ports}.Split(',') | ForEach-Object {{ [int]$_ }}
+$ErrorActionPreference = 'SilentlyContinue'
+$ports = @({ports_str})
 $results = @()
-foreach ($ip in 1..254) {{
-    $target = "192.168.1.$ip"
+$subnet = "{target}"
+
+# Parse target to IPs
+if ($subnet -like "*/*") {{
+    $parts = $subnet.Split('/')
+    $base = $parts[0].Substring(0, $parts[0].LastIndexOf('.'))
+    $start = 1
+    $end = 254
+    $ips = 1..254 | ForEach-Object {{ "$base.$_" }}
+}} else {{
+    $ips = @($subnet)
+}}
+
+foreach ($ip in $ips) {{
     foreach ($port in $ports) {{
-        $tcp = New-Object System.Net.Sockets.TcpClient
-        $result = $tcp.BeginConnect($target, $port, $null, $null)
-        if ($result.AsyncWaitHandle.WaitOne(200)) {{
-            $tcp.EndConnect($result)
-            $results += [PSCustomObject]@{{ IP = $target; Port = $port; Open = $true }}
-        }}
-        $tcp.Close()
+        try {{
+            $tcp = New-Object System.Net.Sockets.TcpClient
+            $result = $tcp.BeginConnect($ip, $port, $null, $null)
+            $wait = $result.AsyncWaitHandle.WaitOne({timeout_ms})
+            if ($wait) {{
+                $tcp.EndConnect($result)
+                $results += [PSCustomObject]@{{
+                    ip = $ip
+                    port = $port
+                    open = $true
+                }}
+            }}
+            $tcp.Close()
+        }} catch {{}}
     }}
 }}
-$results | ConvertTo-Json
-    """
+$results | ConvertTo-Json -Compress
+"""
     try:
         proc = await asyncio.create_subprocess_exec(
             "powershell", "-NoProfile", "-NonInteractive", "-Command", ps,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
         )
-        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=60)
-        output = stdout.decode("utf-8", errors="ignore")
-        return {"success": True, "scan_output": output[:5000]}
+        stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=120)
+        output = stdout.decode("utf-8", errors="ignore").strip()
+        open_ports = []
+        if output:
+            try:
+                raw = json.loads(output)
+                if isinstance(raw, dict):
+                    raw = [raw]
+                for item in raw:
+                    open_ports.append({
+                        "ip": item.get("ip", ""),
+                        "port": item.get("port", 0),
+                        "service": _identify_port(item.get("port", 0)),
+                        "banner": "",
+                    })
+            except json.JSONDecodeError:
+                pass
+        return {
+            "success": True,
+            "results": {
+                "open_ports": open_ports,
+                "targets_scanned": len(set(r["ip"] for r in open_ports)) if open_ports else 0,
+                "ports_scanned": len([p.strip() for p in ports_str.split(",") if p.strip().isdigit()]),
+                "hosts_up": len(set(r["ip"] for r in open_ports)),
+            },
+        }
     except Exception as e:
         return {"success": False, "error": str(e)}
 
@@ -182,91 +219,185 @@ async def _kerberos_rbcd_windows(params: Dict[str, Any]) -> Dict[str, Any]:
 
 
 async def _scan_linux(params: Dict[str, Any]) -> Dict[str, Any]:
-    """Network scan on Linux (ARP, async port scan, banner grabbing)."""
+    """Async port scan with service detection and banner grabbing.
+
+    Supports:
+    - CIDR targets (auto-discovers local subnets if no target given)
+    - Single IP or hostname
+    - Common port profiles (default: SMB/RDP/HTTP/SSH)
+    - Concurrent scanning with semaphore
+    - Banner grabbing with service fingerprinting
+    """
     target = params.get("target", "")
-    ports_str = params.get("ports", "22,80,443,445,139,3389,5985,5986,8080,8443")
+    ports_str = params.get("ports", "22,80,443,445,139,3389,5985,5986,8080,8443,21,25,53,3306,5432,6379,27017")
+    profile = params.get("profile", "")  # "smb", "web", "full"
     grab_banner = params.get("banner", True)
-    timeout = float(params.get("timeout", 1.0))
+    timeout = float(params.get("timeout", 1.5))
+    concurrency = int(params.get("concurrency", 200))
 
-    results = {}
+    # Port profiles
+    port_profiles = {
+        "smb": "445,139,5985,5986,3389,1433,3306,5432",
+        "web": "80,443,8080,8443,8000,8888,3000,5000",
+        "ssh": "22,2222,22222",
+        "full": "21,22,23,25,53,80,110,139,143,443,445,993,995,1433,3306,3389,5432,5985,5986,6379,8080,8443,27017,5000,7001,9090",
+    }
+    if profile and profile in port_profiles:
+        ports_str = port_profiles[profile]
 
-    # ARP scan
-    try:
-        proc = await asyncio.create_subprocess_exec(
-            "arp-scan", "--localnet",
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
-        )
-        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=30)
-        results["arp_scan"] = stdout.decode("utf-8", errors="ignore")[:2000]
-    except Exception:
-        try:
-            proc = await asyncio.create_subprocess_exec(
-                "ip", "neigh",
-                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
-            )
-            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=5)
-            results["arp_scan"] = stdout.decode("utf-8", errors="ignore")
-        except Exception:
-            pass
+    ports = sorted({int(p.strip()) for p in ports_str.split(",") if p.strip().isdigit()})
+    if not ports:
+        return {"success": False, "error": "No valid ports specified"}
 
     # Determine targets
-    ports = [int(p.strip()) for p in ports_str.split(",") if p.strip().isdigit()]
-    if not target:
-        try:
-            proc = await asyncio.create_subprocess_exec(
-                "ip", "-j", "-4", "addr", "show",
-                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
-            )
-            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=5)
-            ifaces = __import__("json").loads(stdout.decode(errors="replace"))
-            targets = []
-            for iface in ifaces:
-                for addr in iface.get("addr_info", []):
-                    if addr.get("family") == "inet" and addr.get("prefixlen", 0) <= 24:
-                        net = ipaddress.ip_network(f"{addr['local']}/{addr['prefixlen']}", strict=False)
-                        targets.extend([str(ip) for ip in net.hosts()][:254])
-        except Exception:
-            targets = [f"192.168.1.{i}" for i in range(1, 255)]
-    else:
+    targets = []
+    if target:
         try:
             net = ipaddress.ip_network(target, strict=False)
             targets = [str(ip) for ip in net.hosts()][:254]
-        except Exception:
+        except ValueError:
             targets = [target]
+    else:
+        # Auto-discover local CIDRs
+        cidrs = await _get_local_cidrs()
+        for cidr in cidrs:
+            try:
+                net = ipaddress.ip_network(cidr, strict=False)
+                targets.extend([str(ip) for ip in net.hosts()][:254])
+            except Exception:
+                continue
+        if not targets:
+            targets = [f"192.168.1.{i}" for i in range(1, 255)]
 
-    # Async port scan with semaphore
-    semaphore = asyncio.Semaphore(100)
+    semaphore = asyncio.Semaphore(min(concurrency, 500))
 
-    async def _probe(ip: str, port: int):
+    async def _probe(ip: str, port: int) -> Dict[str, Any] | None:
+        """Probe a single ip:port with optional banner grab."""
         async with semaphore:
             try:
                 reader, writer = await asyncio.wait_for(
-                    asyncio.open_connection(ip, port), timeout=timeout
+                    asyncio.open_connection(ip, port, ssl=None if port not in (443, 8443) else True),
+                    timeout=timeout,
                 )
-                banner = ""
-                if grab_banner:
-                    try:
-                        data = await asyncio.wait_for(reader.read(256), timeout=0.5)
-                        banner = data.decode("utf-8", errors="replace")[:200].strip()
-                    except Exception:
-                        pass
-                writer.close()
-                try:
-                    await writer.wait_closed()
-                except Exception:
-                    pass
-                return {"ip": ip, "port": port, "open": True, "banner": banner}
-            except (asyncio.TimeoutError, ConnectionRefusedError, OSError):
+            except (asyncio.TimeoutError, ConnectionRefusedError, OSError, ssl.SSLError):
                 return None
 
+            banner = ""
+            service = _identify_port(port)
+            try:
+                data = await asyncio.wait_for(reader.read(512), timeout=0.8)
+                banner = data.decode("utf-8", errors="replace")[:300].strip()
+                if banner:
+                    service = _identify_banner(port, banner) or service
+            except Exception:
+                pass
+
+            # HTTP probe for unknown services on web ports
+            if not banner and port in (80, 8080, 8000, 8888, 3000, 5000):
+                try:
+                    writer.write(b"GET / HTTP/1.0\r\n\r\n")
+                    await asyncio.wait_for(writer.drain(), timeout=0.5)
+                    data = await asyncio.wait_for(reader.read(512), timeout=0.8)
+                    banner = data.decode("utf-8", errors="replace")[:300].strip()
+                    if banner:
+                        service = _identify_banner(port, banner) or service
+                except Exception:
+                    pass
+
+            writer.close()
+            try:
+                await writer.wait_closed()
+            except Exception:
+                pass
+
+            return {"ip": ip, "port": port, "service": service, "banner": banner[:200] if banner else ""}
+
+    # Build tasks: one per (ip, port) pair
     tasks = [_probe(ip, port) for ip in targets for port in ports]
     scan_results = await asyncio.gather(*tasks, return_exceptions=True)
     open_ports = [r for r in scan_results if isinstance(r, dict)]
 
-    results["open_ports"] = open_ports
-    results["targets_scanned"] = len(targets)
-    results["ports_scanned"] = len(ports)
-    return {"success": True, "results": results}
+    # Deduplicate by (ip, port)
+    seen = set()
+    unique = []
+    for r in sorted(open_ports, key=lambda x: (x["ip"], x["port"])):
+        key = (r["ip"], r["port"])
+        if key not in seen:
+            seen.add(key)
+            unique.append(r)
+
+    return {
+        "success": True,
+        "results": {
+            "open_ports": unique,
+            "targets_scanned": len(targets),
+            "ports_scanned": len(ports),
+            "hosts_up": len({r["ip"] for r in unique}),
+        },
+    }
+
+
+# ==================== HELPERS ====================
+
+async def _get_local_cidrs() -> List[str]:
+    """Get local IPv4 CIDRs from interfaces."""
+    cidrs = []
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "ip", "-j", "-4", "addr", "show",
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        )
+        stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=5)
+        ifaces = __import__("json").loads(stdout.decode(errors="replace"))
+        for iface in ifaces:
+            for addr in iface.get("addr_info", []):
+                if addr.get("family") == "inet" and addr.get("prefixlen", 0) <= 24:
+                    cidrs.append(f"{addr['local']}/{addr['prefixlen']}")
+    except Exception:
+        pass
+    return cidrs or ["192.168.1.0/24"]
+
+
+_PORT_SERVICE_MAP = {
+    21: "ftp", 22: "ssh", 23: "telnet", 25: "smtp",
+    53: "dns", 80: "http", 110: "pop3", 139: "netbios",
+    143: "imap", 443: "https", 445: "smb", 993: "imaps",
+    995: "pop3s", 1433: "mssql", 3306: "mysql", 3389: "rdp",
+    5432: "postgresql", 5985: "winrm-http", 5986: "winrm-https",
+    6379: "redis", 8080: "http-proxy", 8443: "https-alt",
+    27017: "mongodb", 5000: "http-alt", 7001: "weblogic",
+    9090: "http-alt",
+}
+
+
+def _identify_port(port: int) -> str:
+    return _PORT_SERVICE_MAP.get(port, f"tcp/{port}")
+
+
+def _identify_banner(port: int, banner: str) -> str | None:
+    """Identify service from banner content."""
+    b = banner.lower()
+    if "ssh" in b and ("openssh" in b or "protocol" in b):
+        return "ssh"
+    if "http" in b or "html" in b or "<!doctype" in b:
+        return "http"
+    if "smtp" in b or "220 " in b:
+        return "smtp"
+    if "ftp" in b or "220 " in b and "ftp" in b:
+        return "ftp"
+    if "mysql" in b or "mariadb" in b:
+        return "mysql"
+    if "postgresql" in b or "postgres" in b:
+        return "postgresql"
+    if "redis" in b:
+        return "redis"
+    if "mongodb" in b:
+        return "mongodb"
+    if "microsoft" in b or "windows" in b or port == 445:
+        return "smb/windows"
+    if "rdp" in b or port == 3389:
+        return "rdp"
+    return None
 
 
 async def _arp_spoof_linux(params: Dict[str, Any]) -> Dict[str, Any]:
