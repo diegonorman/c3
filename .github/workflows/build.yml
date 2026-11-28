@@ -8,34 +8,79 @@ on:
   workflow_dispatch:
 
 jobs:
-  build-linux-amd64-glibc:
-    name: Linux amd64 glibc
+  build-linux:
+    name: Linux ${{ matrix.tag }}
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - tag: x86_64-glibc
+            platform: linux/amd64
+            file: build/Dockerfile.cross
+            dest: dist/linux/x86_64
+          - tag: aarch64-glibc
+            platform: linux/arm64
+            file: build/Dockerfile.cross
+            dest: dist/linux/aarch64
+          - tag: armv7l-glibc
+            platform: linux/arm/v7
+            file: build/Dockerfile.cross
+            dest: dist/linux/armv7l
+          - tag: x86_64-musl
+            platform: linux/amd64
+            file: build/Dockerfile.cross.alpine
+            dest: dist/linux/x86_64-musl
+          - tag: aarch64-musl
+            platform: linux/arm64
+            file: build/Dockerfile.cross.alpine
+            dest: dist/linux/aarch64-musl
     steps:
       - uses: actions/checkout@v4
-      - name: Build
-        run: echo "placeholder"
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - name: Build ${{ matrix.tag }}
+        run: |
+          docker buildx build \
+            --platform ${{ matrix.platform }} \
+            --file ${{ matrix.file }} \
+            --output type=local,dest=${{ matrix.dest }} \
+            --build-arg USE_UPX=0 \
+            .
       - name: Validate
-        run: echo "OK"
+        run: |
+          BIN=$(find ${{ matrix.dest }} -name "c2-agent" -type f 2>/dev/null | head -1)
+          if [ -z "$BIN" ]; then echo "Binary not found"; exit 1; fi
+          echo "Built: $BIN ($(stat -c%s "$BIN") bytes)"
+          file "$BIN"
+          sha256sum "$BIN"
+          "$BIN" --self-test 2>&1 | tail -8
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: c2-agent-${{ matrix.tag }}
+          path: ${{ matrix.dest }}/c2-agent
+          retention-days: 30
 
   build-windows:
     name: Windows x64
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Setup Python
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - name: Install deps
-        run: pip install pyinstaller aiohttp cryptography msgpack pyyaml pyjwt pyopenssl psutil fastapi uvicorn httpx jinja2 --break-system-packages
+        run: |
+          pip install pyinstaller --break-system-packages
+          pip install aiohttp cryptography msgpack pyyaml pyjwt pyopenssl psutil fastapi uvicorn httpx jinja2 --break-system-packages
       - name: Build EXE
         run: python agent/compile.py --platform windows --clean --no-console
       - name: Validate EXE
         shell: pwsh
         run: |
           $bin = Get-ChildItem -Recurse -Filter "c2-agent-windows.exe" | Select-Object -First 1
-          if (-not $bin) { exit 1 }
+          if (-not $bin) { Write-Host "EXE not found"; exit 1 }
           Write-Host "Built: $($bin.FullName) ($($bin.Length) bytes)"
           Get-FileHash $bin.FullName -Algorithm SHA256
       - name: Upload artifact
