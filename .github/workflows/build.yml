@@ -9,25 +9,30 @@ on:
 
 jobs:
   build-linux:
-    name: Linux — ${{ matrix.target }}
+    name: Linux — ${{ matrix.platform }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         include:
-          - target: linux/amd64
+          - platform: linux/amd64/glibc
+            docker_platform: linux/amd64
             dockerfile: build/Dockerfile.cross
             output: dist/linux/x86_64
-          - target: linux/arm64
+          - platform: linux/arm64/glibc
+            docker_platform: linux/arm64
             dockerfile: build/Dockerfile.cross
             output: dist/linux/aarch64
-          - target: linux/arm/v7
+          - platform: linux/arm/v7/glibc
+            docker_platform: linux/arm/v7
             dockerfile: build/Dockerfile.cross
             output: dist/linux/armv7l
-          - target: linux/amd64-musl
+          - platform: linux/amd64/musl
+            docker_platform: linux/amd64
             dockerfile: build/Dockerfile.cross.alpine
             output: dist/linux/x86_64-musl
-          - target: linux/arm64-musl
+          - platform: linux/arm64/musl
+            docker_platform: linux/arm64
             dockerfile: build/Dockerfile.cross.alpine
             output: dist/linux/aarch64-musl
 
@@ -40,10 +45,10 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Build ${{ matrix.target }}
+      - name: Build ${{ matrix.platform }}
         run: |
           docker buildx build \
-            --platform ${{ matrix.target == 'linux/amd64-musl' && 'linux/amd64' || matrix.target == 'linux/arm64-musl' && 'linux/arm64' || matrix.target }} \
+            --platform ${{ matrix.docker_platform }} \
             --file ${{ matrix.dockerfile }} \
             --output type=local,dest=${{ matrix.output }} \
             --build-arg USE_UPX=0 \
@@ -63,7 +68,7 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: c2-agent-${{ matrix.target }}
+          name: c2-agent-${{ matrix.platform }}
           path: ${{ matrix.output }}/c2-agent
           retention-days: 30
 
@@ -85,9 +90,10 @@ jobs:
           pip install aiohttp cryptography msgpack pyyaml pyjwt pyopenssl psutil fastapi uvicorn httpx jinja2 --break-system-packages
 
       - name: Build Windows EXE
-        run: python agent/compile.py --platform windows --clean
+        run: python agent/compile.py --platform windows --clean --no-console
 
       - name: Validate EXE
+        shell: pwsh
         run: |
           $bin = Get-ChildItem -Path dist\windows -Filter "c2-agent-windows.exe" -Recurse | Select-Object -First 1
           if (-not $bin) {

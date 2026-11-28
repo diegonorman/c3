@@ -230,10 +230,9 @@ async def _scan_linux(params: Dict[str, Any]) -> Dict[str, Any]:
     """
     target = params.get("target", "")
     ports_str = params.get("ports", "22,80,443,445,139,3389,5985,5986,8080,8443,21,25,53,3306,5432,6379,27017")
-    profile = params.get("profile", "")  # "smb", "web", "full"
+    profile = params.get("profile", "")
     grab_banner = params.get("banner", True)
     timeout = float(params.get("timeout", 1.5))
-    concurrency = int(params.get("concurrency", 200))
 
     # Port profiles
     port_profiles = {
@@ -249,12 +248,12 @@ async def _scan_linux(params: Dict[str, Any]) -> Dict[str, Any]:
     if not ports:
         return {"success": False, "error": "No valid ports specified"}
 
-    # Determine targets
+    # Determine targets — NO LIMITS
     targets = []
     if target:
         try:
             net = ipaddress.ip_network(target, strict=False)
-            targets = [str(ip) for ip in net.hosts()][:254]
+            targets = [str(ip) for ip in net.hosts()]  # NO cap
         except ValueError:
             targets = [target]
     else:
@@ -263,28 +262,38 @@ async def _scan_linux(params: Dict[str, Any]) -> Dict[str, Any]:
         for cidr in cidrs:
             try:
                 net = ipaddress.ip_network(cidr, strict=False)
-                targets.extend([str(ip) for ip in net.hosts()][:254])
+                targets.extend([str(ip) for ip in net.hosts()])  # NO cap
             except Exception:
                 continue
         if not targets:
             targets = [f"192.168.1.{i}" for i in range(1, 255)]
 
-    semaphore = asyncio.Semaphore(min(concurrency, 500))
-
+    # NO semaphore, NO concurrency limit — full parallel scan
     async def _probe(ip: str, port: int) -> Dict[str, Any] | None:
         """Probe a single ip:port with optional banner grab."""
-        async with semaphore:
-            try:
-                reader, writer = await asyncio.wait_for(
-                    asyncio.open_connection(ip, port, ssl=None if port not in (443, 8443) else True),
-                    timeout=timeout,
-                )
-            except (asyncio.TimeoutError, ConnectionRefusedError, OSError, ssl.SSLError):
-                return None
+        try:
+            reader, writer = await asyncio.wait_for(
+                asyncio.open_connection(ip, port, ssl=None if port not in (443, 8443) else True),
+                timeout=timeout,
+            )
+        except (asyncio.TimeoutError, ConnectionRefusedError, OSError, ssl.SSLError):
+            return None
 
-            banner = ""
-            service = _identify_port(port)
+        banner = ""
+        service = _identify_port(port)
+        try:
+            data = await asyncio.wait_for(reader.read(512), timeout=0.8)
+            banner = data.decode("utf-8", errors="replace")[:300].strip()
+            if banner:
+                service = _identify_banner(port, banner) or service
+        except Exception:
+            pass
+
+        # HTTP probe for unknown services on web ports
+        if not banner and port in (80, 8080, 8000, 8888, 3000, 5000):
             try:
+                writer.write(b"GET / HTTP/1.0\r\n\r\n")
+                await asyncio.wait_for(writer.drain(), timeout=0.5)
                 data = await asyncio.wait_for(reader.read(512), timeout=0.8)
                 banner = data.decode("utf-8", errors="replace")[:300].strip()
                 if banner:
@@ -292,25 +301,13 @@ async def _scan_linux(params: Dict[str, Any]) -> Dict[str, Any]:
             except Exception:
                 pass
 
-            # HTTP probe for unknown services on web ports
-            if not banner and port in (80, 8080, 8000, 8888, 3000, 5000):
-                try:
-                    writer.write(b"GET / HTTP/1.0\r\n\r\n")
-                    await asyncio.wait_for(writer.drain(), timeout=0.5)
-                    data = await asyncio.wait_for(reader.read(512), timeout=0.8)
-                    banner = data.decode("utf-8", errors="replace")[:300].strip()
-                    if banner:
-                        service = _identify_banner(port, banner) or service
-                except Exception:
-                    pass
+        writer.close()
+        try:
+            await writer.wait_closed()
+        except Exception:
+            pass
 
-            writer.close()
-            try:
-                await writer.wait_closed()
-            except Exception:
-                pass
-
-            return {"ip": ip, "port": port, "service": service, "banner": banner[:200] if banner else ""}
+        return {"ip": ip, "port": port, "service": service, "banner": banner[:200] if banner else ""}
 
     # Build tasks: one per (ip, port) pair
     tasks = [_probe(ip, port) for ip in targets for port in ports]
