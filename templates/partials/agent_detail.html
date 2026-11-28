@@ -1,0 +1,45 @@
+<div class="bg-c2-surface-elevated/50 border border-c2-border rounded-xl p-6">
+    <div class="flex items-center justify-between mb-6">
+        <div>
+            <h2 class="text-lg font-semibold text-c2-text">{{ agent.display_name }}</h2>
+            <p class="text-xs font-mono text-c2-text-muted mt-1">ID {{ agent.agent_id }}</p>
+        </div>
+        <span class="w-2.5 h-2.5 rounded-full {% if agent.status == 'active' %}bg-c2-primary animate-pulse{% else %}bg-c2-danger{% endif %}"></span>
+    </div>
+
+    <div class="grid grid-cols-1 gap-3 mb-6">
+        <div class="bg-c2-bg/50 border border-c2-border rounded-lg p-4">
+            <p class="text-xs text-c2-text-muted font-mono uppercase tracking-wider mb-1">Platform</p>
+            <p class="font-mono text-c2-text">{{ agent.platform }}</p>
+        </div>
+        <div class="bg-c2-bg/50 border border-c2-border rounded-lg p-4">
+            <p class="text-xs text-c2-text-muted font-mono uppercase tracking-wider mb-1">Hostname</p>
+            <p class="font-mono text-c2-text truncate">{{ agent.hostname }}</p>
+        </div>
+        <div class="bg-c2-bg/50 border border-c2-border rounded-lg p-4">
+            <p class="text-xs text-c2-text-muted font-mono uppercase tracking-wider mb-1">Username</p>
+            <p class="font-mono text-c2-text">{{ agent.username }}</p>
+        </div>
+        <div class="bg-c2-bg/50 border border-c2-border rounded-lg p-4">
+            <p class="text-xs text-c2-text-muted font-mono uppercase tracking-wider mb-1">IP Address</p>
+            <p class="font-mono text-c2-text">{{ agent.ip }}</p>
+        </div>
+        <div class="bg-c2-bg/50 border border-c2-border rounded-lg p-4">
+            <p class="text-xs text-c2-text-muted font-mono uppercase tracking-wider mb-1">Last Seen</p>
+            <p class="font-mono text-c2-text">{{ agent.last_seen }}</p>
+        </div>
+        <div class="bg-c2-bg/50 border border-c2-border rounded-lg p-4">
+            <p class="text-xs text-c2-text-muted font-mono uppercase tracking-wider mb-1">Status</p>
+            <p class="font-mono text-c2-text {% if agent.status == 'active' %}text-c2-primary{% else %}text-c2-danger{% endif %}">{{ agent.status }}</p>
+        </div>
+    </div>
+
+    <div class="border-t border-c2-border pt-4">
+        <h3 class="text-sm font-semibold text-c2-text mb-3">Quick Actions</h3>
+        <div class="grid grid-cols-1 gap-2">
+            <button type="button" onclick="loadMainContent('/partials/command-builder?agent_id={{ agent.agent_id }}')" class="px-3 py-1.5 text-xs font-mono bg-c2-primary-dim border border-c2-primary/30 text-c2-primary rounded-lg hover:bg-c2-primary/20 transition">Command</button>
+            <button type="button" onclick="loadMainContent('/partials/command-builder?agent_id={{ agent.agent_id }}')" class="px-3 py-1.5 text-xs font-mono bg-c2-info/10 border border-c2-info/30 text-c2-info rounded-lg hover:bg-c2-info/20 transition">Shell</button>
+            <button type="button" onclick="loadMainContent('/partials/module-params?module=process&agent_id={{ agent.agent_id }}')" class="px-3 py-1.5 text-xs font-mono bg-c2-warning/10 border border-c2-warning/30 text-c2-warning rounded-lg hover:bg-c2-warning/20 transition">Processes</button>
+        </div>
+    </div>
+</div>

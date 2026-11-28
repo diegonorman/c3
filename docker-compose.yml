@@ -1,0 +1,89 @@
+version: '3.8'
+
+services:
+  c2-server:
+    build:
+      context: .
+      dockerfile: Dockerfile.server
+    container_name: c2-server
+    hostname: c2-server
+    ports:
+      - "8080:8080"   # Dashboard
+      - "4444:4444"   # C2 Server (mTLS)
+      - "8001:8000"   # Payload Server (HTTPS) - MOVIDO para 8001 no host (evita conflito 8000)
+    environment:
+      - DASHBOARD_PASSWORD=${DASHBOARD_PASSWORD:-demo123}
+      - DASHBOARD_SECRET=${DASHBOARD_SECRET:-c2-dashboard-secret-2026-change-me}
+      - DASHBOARD_INTERNAL_TOKEN=${DASHBOARD_INTERNAL_TOKEN:?Set DASHBOARD_INTERNAL_TOKEN in .env}
+      - PYTHONUNBUFFERED=1
+    volumes:
+      - ./certs:/app/certs
+      - ./logs:/app/logs
+      - ./sessions:/app/sessions
+      - ./config.yaml:/app/config.yaml
+      - ./payloads:/app/payloads
+      - ./dist:/app/dist
+      - ./target_certs:/app/target-certs
+    networks:
+      - c2net
+    restart: unless-stopped
+    # Comando único: quickstart + dashboard (não reinicia em loop)
+    command: >
+      sh -c "
+        python3 cli.py setup-pki --output certs --hostname c2-server --agents 10 --no-password &&
+        cp certs/ca.pem certs/agents/agent-1.pem certs/agents/agent-1.key certs/server_fingerprint.txt /app/target-certs/ &&
+        python3 cli.py quickstart --host c2-server --c2-port 4444 --http-port 8000 --platforms linux --profile default --skip-pki &&
+        python3 cli.py dashboard --host 0.0.0.0 --port 8080
+      "
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import socket; s=socket.socket(); s.settimeout(3); s.connect(('127.0.0.1', 4444)); s.close()"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 90s
+
+  c2-target:
+    build:
+      context: .
+      dockerfile: Dockerfile.target
+    container_name: c2-target
+    hostname: target-vm
+    environment:
+      - PYTHONUNBUFFERED=1
+      - DEBIAN_FRONTEND=noninteractive
+      - PYTHONPATH=/opt/c2
+    volumes:
+      - ./target_home:/home/targetuser
+      # Lab-only target agent and a generated client certificate bundle. The
+      # target does not receive the CA private key or server private key.
+      - ./agent:/opt/c2/agent:ro
+      - ./target_certs:/opt/c2/certs:ro
+    networks:
+      - c2net
+    command:
+      - sh
+      - -c
+      - >-
+        until test -r /opt/c2/certs/agent-1.pem &&
+        test -r /opt/c2/certs/agent-1.key &&
+        test -r /opt/c2/certs/ca.pem; do sleep 2; done;
+        exec python3 /opt/c2/agent/main.py
+        --server c2-server:4444
+        --cert /opt/c2/certs/agent-1.pem
+        --key /opt/c2/certs/agent-1.key
+        --ca /opt/c2/certs/ca.pem
+        --agent-id 1 --heartbeat 10 --jitter 0
+        --fingerprint $(cat /opt/c2/certs/server_fingerprint.txt)
+    depends_on:
+      c2-server:
+        condition: service_healthy
+    stdin_open: true
+    tty: true
+    restart: unless-stopped
+
+networks:
+  c2net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.20.0.0/24

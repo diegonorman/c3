@@ -1,0 +1,14 @@
+<div class="bg-c2-surface-elevated/50 border border-c2-border rounded-xl p-6">
+    <h2 class="text-lg font-semibold text-c2-text">SSH Tunnel Audit</h2>
+    <p class="mt-1 text-xs text-c2-text-muted">Verifica conectividade TCP no agente. Não cria túnel, não autentica e não envia dados.</p>
+    <form hx-post="/api/module" hx-target="#tunnel-audit-result" hx-swap="innerHTML" class="mt-6 space-y-4">
+        <input type="hidden" name="agent_id" value="{{ request.query_params.get('agent_id', '') }}">
+        <input type="hidden" name="module" value="tunnel_audit">
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <label class="text-xs text-c2-text-muted">Host<input name="params[host]" value="127.0.0.1" class="mt-1 w-full px-3 py-2 bg-c2-bg border border-c2-border rounded-lg text-c2-text font-mono"></label>
+            <label class="text-xs text-c2-text-muted">Port<input name="params[port]" type="number" value="" placeholder="Informe uma porta detectada" min="1" max="65535" required class="mt-1 w-full px-3 py-2 bg-c2-bg border border-c2-border rounded-lg text-c2-text font-mono"></label>
+        </div>
+        <button type="submit" class="w-full py-3 bg-c2-primary text-c2-bg font-semibold rounded-xl">Check Connectivity</button>
+    </form>
+    <div id="tunnel-audit-result" class="mt-4"></div>
+</div>

@@ -1,0 +1,74 @@
+[
+  {
+    "file": "crypto.py",
+    "line": 198,
+    "summary": "CONFIG accessed at module load creates fragile coupling",
+    "failure_scenario": "crypto.py imports CONFIG (line 19) and accesses CONFIG.tls.verify_client in load_or_create_pki() (line 198). If config.yaml missing, CONFIG uses defaults. No crash but fragile initialization order.",
+    "status": "KNOWN_FRAGILE",
+    "fixed": false
+  },
+  {
+    "file": "agent_base.py",
+    "line": 171,
+    "summary": "Certificate pinning uses hmac.compare_digest for fingerprint instead of direct equality",
+    "failure_scenario": "hmac.compare_digest(fingerprint.lower(), expected_fingerprint.lower()) works but is semantically for timing-safe secret comparison, not public fingerprint equality. No functional bug.",
+    "status": "SEMANTIC_ONLY",
+    "fixed": false
+  },
+  {
+    "file": "agent_base.py",
+    "line": 341,
+    "summary": "register_module() asyncio.create_task() without running event loop",
+    "failure_scenario": "Calling register_module() before process_commands() starts event loop would crash. Fixed with try/except RuntimeError fallback to print().",
+    "status": "FIXED",
+    "fixed": true
+  },
+  {
+    "file": "agent_base.py",
+    "line": 301,
+    "summary": "_start_time referenced before initialization in _heartbeat_loop()",
+    "failure_scenario": "_heartbeat_loop starts in connect() -> _start_background_tasks() after _start_time is set. Fixed ordering.",
+    "status": "FIXED",
+    "fixed": true
+  },
+  {
+    "file": "c2_server.py",
+    "line": 233,
+    "summary": "file_map keys included query strings but urlparse().path strips them",
+    "failure_scenario": "Routes '/win?exec=1' and '/linux?exec=1' were dead code. Removed from file_map.",
+    "status": "FIXED",
+    "fixed": true
+  },
+  {
+    "file": "agent_base.py",
+    "line": 456,
+    "summary": "Command allowlist bypass via shell metacharacters (; | $ `)",
+    "failure_scenario": "re.split('[;&|]') validated parts individually, allowing 'ls; whoami'. Fixed: DANGEROUS_SHELL_CHARS rejects commands containing $, `, newline before split.",
+    "status": "FIXED",
+    "fixed": true
+  },
+  {
+    "file": "web_dashboard.py",
+    "line": 211,
+    "summary": "Default password 'changeme' if DASHBOARD_PASSWORD not set",
+    "failure_scenario": "os.environ.get('DASHBOARD_PASSWORD', 'changeme') allowed weak default. Now raises HTTPException(500) if env var missing.",
+    "status": "FIXED",
+    "fixed": true
+  },
+  {
+    "file": "secure_payload_server.py",
+    "line": 217,
+    "summary": "One-time token removed from _used_tokens before auth validation",
+    "failure_scenario": "Token in _used_tokens was removed and request proceeded without auth check. Fixed: validate auth first, then mark token used.",
+    "status": "FIXED",
+    "fixed": true
+  },
+  {
+    "file": "c2_async_server.py",
+    "line": 231,
+    "summary": "Agent response results not forwarded to dashboard",
+    "failure_scenario": "msg_type == 'response' did 'pass' - results never reached dashboard /internal/agent/result. Fixed: POST result to dashboard on receipt.",
+    "status": "FIXED",
+    "fixed": true
+  }
+]

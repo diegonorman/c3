@@ -1,0 +1,20 @@
+FROM ubuntu:24.04
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    python3 python3-pip curl wget ca-certificates \
+    openssh-client sudo iproute2 net-tools \
+    && rm -rf /var/lib/apt/lists/*
+
+# Create non-root user (simula vítima real)
+RUN useradd -m -s /bin/bash targetuser && \
+    echo "targetuser ALL=(ALL) NOPASSWD:ALL" >> /etc/sudoers
+
+# Install only the dependencies needed by the lab agent.
+RUN pip3 install --no-cache-dir --break-system-packages \
+    aiohttp cryptography msgpack
+
+USER targetuser
+WORKDIR /home/targetuser
+
+# Keep container alive for manual interaction
+CMD ["sleep", "infinity"]

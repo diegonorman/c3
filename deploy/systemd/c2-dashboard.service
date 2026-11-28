@@ -1,0 +1,16 @@
+[Unit]
+Description=C2 Web Dashboard
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/c2
+EnvironmentFile=/etc/c2-dashboard.env
+ExecStart=/usr/bin/python3 /opt/c2/web_dashboard.py --host 0.0.0.0 --port 8080
+Restart=on-failure
+RestartSec=5
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target

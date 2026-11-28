@@ -1,0 +1,84 @@
+{% set selected_id = request.query_params.get('agent_id', '')|int %}
+{% set selected = agents|selectattr('agent_id', 'equalto', selected_id)|list|first %}
+{% set is_windows = selected and (selected.platform|lower == 'windows') %}
+<div class="bg-c2-surface-elevated/50 border border-c2-border rounded-xl p-6">
+    <div class="flex items-center justify-between mb-5">
+        <div>
+            <h2 class="text-lg font-semibold text-c2-text">Terminal</h2>
+            <p class="text-xs text-c2-text-muted mt-1">{{ selected.display_name if selected else 'Selecione um agente para iniciar' }}</p>
+        </div>
+        <span class="text-xs font-mono text-c2-text-muted px-2 py-0.5 bg-c2-primary-dim border border-c2-primary/30 rounded">{{ 'PowerShell' if is_windows else 'Linux shell' }} · ID {{ selected_id }}</span>
+    </div>
+
+    <div class="rounded-xl border border-c2-border bg-[#080b10] overflow-hidden">
+        <div class="flex items-center gap-2 px-4 py-2 border-b border-c2-border text-xs font-mono text-c2-text-muted">
+            <span class="w-2 h-2 rounded-full bg-c2-danger"></span><span class="w-2 h-2 rounded-full bg-c2-warning"></span><span class="w-2 h-2 rounded-full bg-c2-primary"></span>
+            <span class="ml-2">{{ 'PowerShell' if is_windows else 'bash' }} · {{ selected.hostname if selected else 'agent' }}</span>
+            <button type="button" id="clear-terminal" class="ml-auto hover:text-c2-text">clear</button>
+        </div>
+        <div id="terminal-output" class="h-[calc(100vh-290px)] min-h-[420px] overflow-y-auto p-4 font-mono text-sm text-c2-text whitespace-pre-wrap"></div>
+        <form id="terminal-form" class="flex items-start gap-2 px-4 pb-4">
+            {% if selected %}
+            <input type="hidden" name="agent_id" value="{{ selected_id }}">
+            {% else %}
+            <select name="agent_id" class="bg-transparent border-0 border-b border-c2-border text-c2-primary font-mono text-sm py-2 outline-none" required title="Selecionar agente">
+                <option value="">agent</option>
+                {% for agent in agents if agent.status == 'active' %}
+                <option value="{{ agent.agent_id }}">{{ agent.display_name }} (ID {{ agent.agent_id }})</option>
+                {% endfor %}
+            </select>
+            {% endif %}
+            <span id="terminal-prompt" class="text-c2-primary font-mono pt-2">{{ 'PS>' if is_windows else '$' }}</span>
+            <textarea id="terminal-command" rows="1" autocomplete="off" spellcheck="false" class="flex-1 resize-none bg-transparent border-0 outline-none text-c2-text font-mono text-sm py-2" placeholder="{{ 'Get-Process' if is_windows else 'whoami' }}" autofocus></textarea>
+            <button type="submit" class="text-c2-primary font-mono pt-2" title="Executar">↵</button>
+        </form>
+    </div>
+    <p class="text-xs text-c2-text-muted mt-3">Enter executa · Shift+Enter quebra linha · comandos ficam registrados na auditoria</p>
+</div>
+
+<script>
+(() => {
+    const form = document.getElementById('terminal-form');
+    const input = document.getElementById('terminal-command');
+    const output = document.getElementById('terminal-output');
+    const esc = value => String(value ?? '').replace(/[&<>\"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','\\':'&#92;','"':'&quot;'}[c]));
+    const history = [];
+    let historyIndex = 0;
+    let busy = false;
+    const add = text => {
+        output.innerHTML += esc(text);
+        // Keep the browser responsive even after a long shell session.
+        if (output.textContent.length > 60000) output.textContent = output.textContent.slice(-50000);
+        output.scrollTop = output.scrollHeight;
+    };
+    output.textContent = `Connected to {{ selected.display_name if selected else 'agent' }}\nType a command and press Enter.`;
+    document.getElementById('clear-terminal').onclick = () => output.textContent = '';
+    input.onkeydown = event => {
+        if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); form.requestSubmit(); return; }
+        if (event.key === 'ArrowUp' && !event.shiftKey) { event.preventDefault(); if (history.length) { historyIndex = Math.max(0, historyIndex - 1); input.value = history[historyIndex] || ''; } }
+        if (event.key === 'ArrowDown' && !event.shiftKey) { event.preventDefault(); if (history.length) { historyIndex = Math.min(history.length, historyIndex + 1); input.value = history[historyIndex] || ''; } }
+        if (event.key === 'l' && event.ctrlKey) { event.preventDefault(); output.textContent = ''; }
+    };
+    form.onsubmit = async event => {
+        event.preventDefault();
+        if (busy) return;
+        const command = input.value.trim();
+        const agentId = Number(form.elements.agent_id.value);
+        if (!agentId) { add('\nERROR: selecione um agente ativo primeiro.\n'); return; }
+        if (!command) return;
+        history.push(command); historyIndex = history.length;
+        busy = true; input.disabled = true;
+        add(`\n${document.getElementById('terminal-prompt').textContent} ${command}\n`); input.value = '';
+        try {
+            const response = await fetch('/api/command', {method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json'}, body:JSON.stringify({agent_id:agentId, action:'exec', payload:{cmd:command, shell:true}})});
+            const data = await response.json();
+            if (!response.ok) { add(`ERROR (${response.status}): ${data.detail || data.error || 'command failed'}\n`); return; }
+            const result = data.result || data;
+            if (result.stdout || result.stderr) add(`${result.stdout || ''}${result.stderr ? '\\n' + result.stderr : ''}`);
+            else add(`${data.error || JSON.stringify(result)}\\n`);
+        } catch (error) { add(`ERROR: ${error.message}\\n`); }
+        finally { busy = false; input.disabled = false; input.focus(); }
+    };
+    input.focus();
+})();
+</script>

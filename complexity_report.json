@@ -1,0 +1,116 @@
+[
+  {
+    "file": "agent_base.py",
+    "line": 80,
+    "summary": "Many instance variables initialized in __init__ that could be grouped into logical dataclasses (connection state, crypto state, task state)",
+    "failure_scenario": "Adding new state fields requires modifying __init__ in multiple places; inconsistent initialization patterns lead to uninitialized attribute bugs; testing requires mocking 20+ individual attributes"
+  },
+  {
+    "file": "agent_base.py",
+    "line": 229,
+    "summary": "_start_background_tasks creates asyncio tasks but no error handling if tasks fail - unhandled exceptions in background tasks are silently lost",
+    "failure_scenario": "If _heartbeat_loop or _key_rotation_loop crashes due to network error, the agent continues running without heartbeat/key rotation but no error is logged or surfaced; agent appears alive but is actually deaf to commands"
+  },
+  {
+    "file": "agent_base.py",
+    "line": 254,
+    "summary": "_heartbeat_loop uses complex jitter calculation with secrets.randbelow instead of random.uniform - over-engineered for simple uniform jitter",
+    "failure_scenario": "secrets.randbelow(int(jitter * 2)) - int(jitter) has integer truncation bias; when jitter < 1, int(jitter * 2) becomes 0 causing ValueError; secrets is for cryptographic use, not timing jitter"
+  },
+  {
+    "file": "agent_base.py",
+    "line": 258,
+    "summary": "_key_rotation_loop duplicates ECDH logic from _perform_handshake - both generate keypair, send public key, derive shared key, store in CRYPTO._session_keys",
+    "failure_scenario": "Bug fixes to ECDH handshake must be applied in two places; divergence leads to key mismatch between agent/server; rotation uses different code path than initial handshake increasing test surface"
+  },
+  {
+    "file": "agent_base.py",
+    "line": 315,
+    "summary": "process_commands has large if/elif chain for msg_type (7 branches) - could use dispatch dict for O(1) routing and easier extension",
+    "failure_scenario": "Adding new message types requires modifying the central loop; typo in string literal 'key_rotation_ack' vs 'key_rotation_ack' silently ignores message; no single place to see all supported types"
+  },
+  {
+    "file": "agent_base.py",
+    "line": 348,
+    "summary": "_handle_command has another if/elif chain for action (6 branches) - could use dispatch dict",
+    "failure_scenario": "Same as above; new actions require touching core command handler; unknown actions fall through to generic error without logging the invalid action name"
+  },
+  {
+    "file": "agent_base.py",
+    "line": 382,
+    "summary": "_exec_command duplicates logic for shell vs non-shell - both paths create subprocess, await communicate, decode output, return same dict structure",
+    "failure_scenario": "Changes to output format/error handling must be made in two places; shell=True path has injection risk if cmd comes from untrusted source; inconsistent timeout handling between paths"
+  },
+  {
+    "file": "agent_base.py",
+    "line": 430,
+    "summary": "_anti_debug_check and _anti_vm_check are empty stubs (pass) - dead code that adds false sense of security",
+    "failure_scenario": "Security audit assumes anti-analysis exists; malware analyst detects stubs and knows agent has no evasion; maintenance burden of keeping empty methods"
+  },
+  {
+    "file": "agent_base.py",
+    "line": 480,
+    "summary": "imports at bottom (secrets, time) - should be at top of file per PEP 8; duplicates imports from lines 11, 16",
+    "failure_scenario": "Confuses static analysis tools; imports after class definition are non-standard; secrets already imported at line 11, time at line 16"
+  },
+  {
+    "file": "crypto.py",
+    "line": 25,
+    "summary": "_agent_keys and _session_keys dicts never cleaned up - memory leak as agents disconnect but keys remain indefinitely",
+    "failure_scenario": "Long-running C2 server accumulates keys for disconnected agents; after 10000 agents, dicts hold 10000 entries consuming memory; no TTL or cleanup on agent disconnect"
+  },
+  {
+    "file": "crypto.py",
+    "line": 186,
+    "summary": "generate_agent_key derives from master key but stores in dict anyway - redundant storage since key is deterministically derivable",
+    "failure_scenario": "Dict grows unbounded for no benefit; key can be re-derived on demand via hmac.new(master_key, f'agent-{id}'.encode(), sha256); storing adds memory leak vector"
+  },
+  {
+    "file": "crypto.py",
+    "line": 215,
+    "summary": "generate_session_key generates random key but ECDH flow derives shared key - conflicting approaches for session key management",
+    "failure_scenario": "Code paths diverge: _perform_handshake uses ECDH+HKDF, generate_session_key uses random bytes; unclear which is authoritative; server may use one, agent the other causing decrypt failures"
+  },
+  {
+    "file": "crypto.py",
+    "line": 221,
+    "summary": "encrypt/decrypt use agent_id to lookup keys but ECDH flow stores in CRYPTO._session_keys with same key - inconsistent key ownership model",
+    "failure_scenario": "If agent_id changes or multiple sessions exist per agent, key lookup fails; ECDH stores in global CRYPTO dict but encrypt expects per-agent keys; no session ID scoping"
+  },
+  {
+    "file": "c2_server.py",
+    "line": 39,
+    "summary": "handle_c2_client does everything inline (handshake, command loop, response handling) - should delegate to classes for separation of concerns",
+    "failure_scenario": "Single function >50 lines mixing protocol parsing, state management, I/O; adding TLS or encryption requires rewriting entire function; unit testing requires full socket mock"
+  },
+  {
+    "file": "c2_server.py",
+    "line": 198,
+    "summary": "start_c2_server blocking loop with no graceful shutdown - no signal handling, no way to stop server cleanly",
+    "failure_scenario": "SIGTERM kills process mid-connection; agents get abrupt disconnect; no cleanup of agent state; systemd/docker stop hangs waiting for timeout"
+  },
+  {
+    "file": "c2_server.py",
+    "line": 217,
+    "summary": "PayloadHandler hardcodes file_map - should be configurable for different payload types/versions",
+    "failure_scenario": "Adding new payload (e.g., macOS, ARM) requires code change; cannot serve dynamic payloads; filename mapping baked into handler logic"
+  },
+  {
+    "file": "c2_server.py",
+    "line": 255,
+    "summary": "start_http_server no shutdown handling - serve_forever() blocks indefinitely with no cleanup path",
+    "failure_scenario": "Same as c2_server; HTTP server cannot be stopped gracefully; payload delivery threads leak on shutdown"
+  },
+  {
+    "file": "config.py",
+    "line": 99,
+    "summary": "save() uses __dict__ which breaks if fields change - dataclass fields added/removed won't persist correctly",
+    "failure_scenario": "Adding new field to ServerSettings doesn't auto-save; removing field leaves stale key in YAML; __dict__ includes private attrs; no versioning/migration"
+  },
+  {
+    "file": "config.py",
+    "line": 80,
+    "summary": "load() repeats **data.get for each section - could loop over fields using dataclass introspection",
+    "failure_scenario": "Adding new config section requires modifying load() in two places (dataclass + load); typo in 'tls' vs 'tls_settings' silently loads defaults; DRY violation"
+  }
+]

@@ -1,0 +1,114 @@
+<div class="bg-c2-surface-elevated/50 border border-c2-border rounded-xl p-6">
+    <div class="flex items-center justify-between mb-6">
+        <h2 class="text-lg font-semibold text-c2-text">Windows Registry</h2>
+    </div>
+
+    <form hx-post="/api/module" hx-target="#registry-result" hx-swap="innerHTML" class="space-y-4">
+        <input type="hidden" name="agent_id" value="{{ request.query_params.get('agent_id', '') }}">
+        <input type="hidden" name="module" value="registry">
+
+        <div>
+            <label class="block text-xs font-medium text-c2-text-muted uppercase tracking-wider mb-2">Action</label>
+            <select name="params[action]" id="registry-action" class="w-full px-4 py-3 bg-c2-bg border border-c2-border rounded-xl text-c2-text font-mono text-sm focus:outline-none focus:ring-2 focus:ring-c2-primary/50 focus:border-c2-primary">
+                <option value="read">Read Value</option>
+                <option value="write">Write Value</option>
+                <option value="delete">Delete Value</option>
+                <option value="enumerate">Enumerate Key</option>
+                <option value="create_key">Create Key</option>
+                <option value="delete_key">Delete Key</option>
+            </select>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+            <div>
+                <label class="block text-xs font-medium text-c2-text-muted uppercase tracking-wider mb-1">Hive</label>
+                <select name="params[hive]" class="w-full px-3 py-2 bg-c2-bg border border-c2-border rounded-lg text-c2-text font-mono text-sm focus:outline-none focus:ring-2 focus:ring-c2-primary/50 focus:border-c2-primary">
+                    <option value="HKCU">HKCU (Current User)</option>
+                    <option value="HKLM">HKLM (Local Machine)</option>
+                    <option value="HKCR">HKCR (Classes Root)</option>
+                    <option value="HKU">HKU (Users)</option>
+                    <option value="HKCC">HKCC (Current Config)</option>
+                </select>
+            </div>
+            <div>
+                <label class="block text-xs font-medium text-c2-text-muted uppercase tracking-wider mb-1">Path</label>
+                <input type="text" name="params[path]" value="Software\\Microsoft\\Windows\\CurrentVersion\\Run" class="w-full px-3 py-2 bg-c2-bg border border-c2-border rounded-lg text-c2-text font-mono text-sm focus:outline-none focus:ring-2 focus:ring-c2-primary/50 focus:border-c2-primary" placeholder="Software\\Microsoft\\Windows\\CurrentVersion\\Run">
+            </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+            <div>
+                <label class="block text-xs font-medium text-c2-text-muted uppercase tracking-wider mb-1">Value Name (empty = default)</label>
+                <input type="text" name="params[name]" class="w-full px-3 py-2 bg-c2-bg border border-c2-border rounded-lg text-c2-text font-mono text-sm focus:outline-none focus:ring-2 focus:ring-c2-primary/50 focus:border-c2-primary" placeholder="">
+            </div>
+            <div>
+                <label class="block text-xs font-medium text-c2-text-muted uppercase tracking-wider mb-1">Type</label>
+                <select name="params[type]" class="w-full px-3 py-2 bg-c2-bg border border-c2-border rounded-lg text-c2-text font-mono text-sm focus:outline-none focus:ring-2 focus:ring-c2-primary/50 focus:border-c2-primary">
+                    <option value="String">String (REG_SZ)</option>
+                    <option value="DWord">DWord (REG_DWORD)</option>
+                    <option value="QWord">QWord (REG_QWORD)</option>
+                    <option value="Binary">Binary (REG_BINARY)</option>
+                    <option value="ExpandString">ExpandString (REG_EXPAND_SZ)</option>
+                    <option value="MultiString">MultiString (REG_MULTI_SZ)</option>
+                </select>
+            </div>
+        </div>
+
+        <div id="registry-value-field" class="hidden">
+            <label class="block text-xs font-medium text-c2-text-muted uppercase tracking-wider mb-1">Value</label>
+            <input type="text" name="params[value]" class="w-full px-3 py-2 bg-c2-bg border border-c2-border rounded-lg text-c2-text font-mono text-sm focus:outline-none focus:ring-2 focus:ring-c2-primary/50 focus:border-c2-primary" placeholder="Data to write">
+        </div>
+
+        <button type="submit" class="w-full py-3 px-4 bg-c2-primary text-c2-bg font-semibold rounded-xl hover:bg-c2-primary-hover transition-all">Execute</button>
+    </form>
+
+    <div id="registry-result" class="hidden mt-4"></div>
+</div>
+
+<script>
+    document.getElementById('registry-action')?.addEventListener('change', (e) => {
+        const valField = document.getElementById('registry-value-field');
+        if (['write'].includes(e.target.value)) {
+            valField.classList.remove('hidden');
+        } else {
+            valField.classList.add('hidden');
+        }
+    });
+
+    document.body.addEventListener('htmx:afterSwap', (e) => {
+        if (e.detail.target.id === 'registry-result' && e.detail.target.innerHTML.includes('Values')) {
+            try {
+                const data = JSON.parse(e.detail.target.querySelector('pre')?.textContent || '{}');
+                if (data.Values || data.Values === []) {
+                    let html = '<h4 class="text-sm font-semibold text-c2-text mt-4 mb-2">Values</h4>';
+                    if (data.Values && data.Values.length > 0) {
+                        html += `
+                            <table class="mt-2 w-full border-collapse font-mono text-sm">
+                                <thead><tr class="bg-c2-surface-elevated">
+                                    <th class="p-2 border border-c2-border text-left">Name</th>
+                                    <th class="p-2 border border-c2-border text-left">Value</th>
+                                    <th class="p-2 border border-c2-border text-left">Type</th>
+                                </tr></thead>
+                                <tbody>${data.Values.map(v => `
+                                    <tr class="hover:bg-c2-surface-elevated">
+                                        <td class="p-2 border border-c2-border">${v.Name}</td>
+                                        <td class="p-2 border border-c2-border truncate max-w-xs">${v.Value}</td>
+                                        <td class="p-2 border border-c2-border">${v.Type}</td>
+                                    </tr>
+                                `).join('')}</tbody>
+                        `;
+                    }
+                    if (data.Subkeys && data.Subkeys.length > 0) {
+                        html += '<h4 class="text-sm font-semibold text-c2-text mt-4 mb-2">Subkeys</h4><ul class="ml-4 font-mono text-sm">';
+                        data.Subkeys.forEach(k => html += `<li>${k}</li>`);
+                        html += '</ul>';
+                    }
+                    const div = document.createElement('div');
+                    div.className = 'mt-4';
+                    div.innerHTML = html;
+                    e.detail.target.appendChild(div);
+                }
+            } catch {}
+        }
+    });
+</script>

@@ -1,0 +1,38 @@
+<div class="bg-c2-surface-elevated/50 border border-c2-border rounded-xl p-6">
+    <h2 class="text-lg font-semibold text-c2-text mb-6">Module Parameters</h2>
+
+    <form hx-post="/api/module" hx-target="#module-result" hx-swap="innerHTML" class="space-y-4">
+        <input type="hidden" name="agent_id" value="{{ request.query_params.get('agent_id', '') }}">
+        <input type="hidden" name="module" value="{{ request.query_params.get('module', '') }}">
+
+        <!-- Module-specific parameters will be loaded here -->
+        <div id="module-params" class="space-y-4">
+            <div class="text-center py-8 text-c2-text-muted">
+                <svg class="w-12 h-12 mx-auto mb-4 opacity-30" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5"><path stroke-linecap="round" stroke-linejoin="round" d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4"></path></svg>
+                <p>Select a module from the Modules panel to configure parameters</p>
+            </div>
+        </div>
+
+        <div class="flex items-center gap-3 pt-2">
+            <button type="submit" class="flex-1 py-3 px-4 bg-c2-warning text-c2-bg font-semibold rounded-xl hover:bg-c2-warning-hover transition-all duration-200 focus:outline-none focus:ring-2 focus:ring-c2-warning/50 focus:ring-offset-2 focus:ring-offset-c2-bg flex items-center justify-center gap-2">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z"></path></svg>
+                <span>Run Module</span>
+            </button>
+        </div>
+    </form>
+
+    <div id="module-result" class="hidden mt-4">
+        <!-- HTMX will populate -->
+    </div>
+</div>
+
+<script>
+    // Load module-specific params when module changes
+    function loadModuleParams(moduleName, agentId) {
+        fetch(`/partials/module-params?module=${moduleName}&agent_id=${agentId}`)
+            .then(r => r.text())
+            .then(html => {
+                document.getElementById('module-params').innerHTML = html;
+            });
+    }
+</script>

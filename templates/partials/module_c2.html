@@ -1,0 +1,82 @@
+<div class="bg-c2-surface-elevated/50 border border-c2-border rounded-xl p-6">
+    <div class="flex items-center justify-between mb-6">
+        <h2 class="text-lg font-semibold text-c2-text">C2 Agent Control</h2>
+    </div>
+
+    <form hx-post="/api/module" hx-target="#c2-result" hx-swap="innerHTML" class="space-y-4">
+        <input type="hidden" name="agent_id" value="{{ request.query_params.get('agent_id', '') }}">
+        <input type="hidden" name="module" value="c2">
+
+        <div>
+            <label class="block text-xs font-medium text-c2-text-muted uppercase tracking-wider mb-2">Action</label>
+            <select name="params[action]" id="c2-action" class="w-full px-4 py-3 bg-c2-bg border border-c2-border rounded-xl text-c2-text font-mono text-sm focus:outline-none focus:ring-2 focus:ring-c2-primary/50 focus:border-c2-primary">
+                <option value="info">Agent Info</option>
+                <option value="modules_list">List Modules</option>
+                <option value="rotate_keys">Rotate Encryption Keys</option>
+                <option value="change_interval">Change Beacon Interval</option>
+                <option value="sleep">Sleep (stop beaconing)</option>
+                <option value="restart">Restart Agent</option>
+                <option value="uninstall">Uninstall Agent & Persistence</option>
+                <option value="update">Update Agent Binary</option>
+            </select>
+        </div>
+
+        <div id="c2-interval-field" class="hidden space-y-3">
+            <div><label class="block text-xs font-medium text-c2-text-muted uppercase tracking-wider mb-1">New Interval (seconds, min 5)</label><input type="number" name="params[interval]" value="30" min="5" class="w-full px-3 py-2 bg-c2-bg border border-c2-border rounded-lg text-c2-text font-mono text-sm"></div>
+        </div>
+
+        <div id="c2-sleep-field" class="hidden space-y-3">
+            <div><label class="block text-xs font-medium text-c2-text-muted uppercase tracking-wider mb-1">Duration (seconds)</label><input type="number" name="params[duration]" value="300" min="1" class="w-full px-3 py-2 bg-c2-bg border border-c2-border rounded-lg text-c2-text font-mono text-sm"></div>
+        </div>
+
+        <div id="c2-update-field" class="hidden space-y-3">
+            <div><label class="block text-xs font-medium text-c2-text-muted uppercase tracking-wider mb-1">New Binary (base64)</label><textarea name="params[binary_b64]" rows="4" class="w-full px-3 py-2 bg-c2-bg border border-c2-border rounded-lg text-c2-text font-mono text-xs"></textarea></div>
+        </div>
+
+        <div id="c2-uninstall-field" class="hidden space-y-3">
+            <label class="flex items-center gap-2">
+                <input type="checkbox" name="params[remove_persistence]" value="true" checked class="w-4 h-4 accent-c2-primary">
+                <span class="text-sm">Remove persistence</span>
+            </label>
+            <p class="text-xs text-c2-danger">⚠️ This will stop the agent and delete its binary.</p>
+        </div>
+
+        <button type="submit" class="w-full py-3 px-4 bg-c2-primary text-c2-bg font-semibold rounded-xl hover:bg-c2-primary-hover transition-all">Execute</button>
+    </form>
+
+    <div id="c2-result" class="mt-4"></div>
+</div>
+
+<script>
+    document.getElementById('c2-action')?.addEventListener('change', (e) => {
+        document.getElementById('c2-interval-field').classList.toggle('hidden', e.target.value !== 'change_interval');
+        document.getElementById('c2-sleep-field').classList.toggle('hidden', e.target.value !== 'sleep');
+        document.getElementById('c2-update-field').classList.toggle('hidden', e.target.value !== 'update');
+        document.getElementById('c2-uninstall-field').classList.toggle('hidden', e.target.value !== 'uninstall');
+    });
+
+    document.body.addEventListener('htmx:afterSwap', (e) => {
+        if (e.detail.target.id === 'c2-result') {
+            try {
+                const data = JSON.parse(e.detail.target.querySelector('pre')?.textContent || '{}');
+                if (data.platform || data.modules || data.success) {
+                    let html = '<h4 class="text-sm font-semibold text-c2-text mt-4 mb-2">Result</h4>';
+                    if (data.modules) {
+                        html += '<h5 class="text-xs text-c2-text-muted mb-2">Available Modules (' + data.count + ')</h5>';
+                        html += '<div class="flex flex-wrap gap-1">';
+                        data.modules.forEach(m => html += `<span class="px-2 py-1 bg-c2-primary-dim border border-c2-primary/30 text-c2-primary text-xs font-mono rounded">${m}</span>`);
+                        html += '</div>';
+                    } else if (data.platform) {
+                        html += '<pre class="mt-2 p-3 bg-c2-bg border border-c2-border rounded-lg font-mono text-sm max-h-96 overflow-auto">' + JSON.stringify(data, null, 2) + '</pre>';
+                    } else {
+                        html += '<pre class="mt-2 p-3 bg-c2-bg border border-c2-border rounded-lg font-mono text-sm max-h-96 overflow-auto">' + JSON.stringify(data, null, 2) + '</pre>';
+                    }
+                    const div = document.createElement('div');
+                    div.className = 'mt-4';
+                    div.innerHTML = html;
+                    e.detail.target.appendChild(div);
+                }
+            } catch {}
+        }
+    });
+</script>

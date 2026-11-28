@@ -1,0 +1,99 @@
+<div class="bg-c2-surface-elevated/50 border border-c2-border rounded-xl p-6">
+    <div class="flex items-center justify-between mb-6">
+        <h2 class="text-lg font-semibold text-c2-text">Network Operations</h2>
+    </div>
+
+    <form hx-post="/api/module" hx-target="#network-result" hx-swap="innerHTML" class="space-y-4">
+        <input type="hidden" name="agent_id" value="{{ request.query_params.get('agent_id', '') }}">
+        <input type="hidden" name="module" value="network">
+
+        <div>
+            <label class="block text-xs font-medium text-c2-text-muted uppercase tracking-wider mb-2">Action</label>
+            <select name="params[action]" id="network-action" class="w-full px-4 py-3 bg-c2-bg border border-c2-border rounded-xl text-c2-text font-mono text-sm focus:outline-none focus:ring-2 focus:ring-c2-primary/50 focus:border-c2-primary">
+                <option value="scan">Network Scan</option>
+                <option value="arp_spoof">ARP Spoof (Linux, root)</option>
+                <option value="dns_spoof">DNS Spoof (Linux, root)</option>
+                <option value="port_forward">Port Forward (socat/iptables)</option>
+                <option value="relay">NTLM Relay (Windows, placeholder)</option>
+                <option value="kerberos">Kerberos Delegation (Windows)</option>
+            </select>
+        </div>
+
+        <div id="network-scan-fields" class="space-y-3">
+            <div class="flex items-center gap-3 rounded-lg border border-c2-border bg-c2-bg p-3">
+                <button type="button" id="detect-network-cidrs" class="px-3 py-2 text-xs font-mono text-c2-primary bg-c2-primary-dim border border-c2-primary/30 rounded-lg">Detectar CIDRs locais</button>
+                <span class="text-xs text-c2-text-muted">Sugere apenas redes atribuídas às interfaces do agente.</span>
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+                <div><label class="block text-xs font-medium text-c2-text-muted uppercase tracking-wider mb-1">Target CIDR</label><input type="text" name="params[target]" placeholder="Escolha um CIDR detectado" class="w-full px-3 py-2 bg-c2-bg border border-c2-border rounded-lg text-c2-text font-mono text-sm"></div>
+                <div><label class="block text-xs font-medium text-c2-text-muted uppercase tracking-wider mb-1">Ports (comma-separated)</label><input type="text" name="params[ports]" value="22,80,443,445,3389,5985" class="w-full px-3 py-2 bg-c2-bg border border-c2-border rounded-lg text-c2-text font-mono text-sm"></div>
+            </div>
+        </div>
+
+        <div id="network-arp-fields" class="hidden space-y-3">
+            <div class="grid grid-cols-3 gap-3">
+                <div><label class="block text-xs font-medium text-c2-text-muted uppercase tracking-wider mb-1">Target IP</label><input type="text" name="params[target_ip]" class="w-full px-3 py-2 bg-c2-bg border border-c2-border rounded-lg text-c2-text font-mono text-sm"></div>
+                <div><label class="block text-xs font-medium text-c2-text-muted uppercase tracking-wider mb-1">Gateway IP</label><input type="text" name="params[gateway_ip]" class="w-full px-3 py-2 bg-c2-bg border border-c2-border rounded-lg text-c2-text font-mono text-sm"></div>
+                <div><label class="block text-xs font-medium text-c2-text-muted uppercase tracking-wider mb-1">Interface</label><input type="text" name="params[interface]" value="eth0" class="w-full px-3 py-2 bg-c2-bg border border-c2-border rounded-lg text-c2-text font-mono text-sm"></div>
+            </div>
+            <p class="text-xs text-c2-danger">Requires root on target. Runs continuously until stopped.</p>
+        </div>
+
+        <div id="network-dns-fields" class="hidden space-y-3">
+            <div class="grid grid-cols-2 gap-3">
+                <div><label class="block text-xs font-medium text-c2-text-muted uppercase tracking-wider mb-1">Domain</label><input type="text" name="params[domain]" class="w-full px-3 py-2 bg-c2-bg border border-c2-border rounded-lg text-c2-text font-mono text-sm"></div>
+                <div><label class="block text-xs font-medium text-c2-text-muted uppercase tracking-wider mb-1">Spoof IP</label><input type="text" name="params[spoof_ip]" class="w-full px-3 py-2 bg-c2-bg border border-c2-border rounded-lg text-c2-text font-mono text-sm"></div>
+            </div>
+            <p class="text-xs text-c2-danger">Requires root + dnsmasq/scapy. Use with ARP spoof to redirect DNS traffic.</p>
+        </div>
+
+        <div id="network-portfwd-fields" class="hidden space-y-3">
+            <div class="grid grid-cols-3 gap-3">
+                <div><label class="block text-xs font-medium text-c2-text-muted uppercase tracking-wider mb-1">Local Port</label><input type="number" name="params[local_port]" class="w-full px-3 py-2 bg-c2-bg border border-c2-border rounded-lg text-c2-text font-mono text-sm"></div>
+                <div><label class="block text-xs font-medium text-c2-text-muted uppercase tracking-wider mb-1">Remote Host</label><input type="text" name="params[remote_host]" class="w-full px-3 py-2 bg-c2-bg border border-c2-border rounded-lg text-c2-text font-mono text-sm"></div>
+                <div><label class="block text-xs font-medium text-c2-text-muted uppercase tracking-wider mb-1">Remote Port</label><input type="number" name="params[remote_port]" class="w-full px-3 py-2 bg-c2-bg border border-c2-border rounded-lg text-c2-text font-mono text-sm"></div>
+            </div>
+        </div>
+
+        <div id="network-kerberos-fields" class="hidden space-y-3">
+            <div><label class="block text-xs font-medium text-c2-text-muted uppercase tracking-wider mb-1">Action</label><select name="params[kerberos_action]" class="w-full px-3 py-2 bg-c2-bg border border-c2-border rounded-lg text-c2-text font-mono text-sm"><option value="enum">Enumerate Delegation</option><option value="constrained">Configure Constrained (needs DA)</option><option value="rbcd">RBCD Attack</option></select></div>
+        </div>
+
+        <button type="submit" class="w-full py-3 px-4 bg-c2-info text-c2-bg font-semibold rounded-xl hover:bg-c2-info-hover transition-all">Execute</button>
+    </form>
+
+    <div id="network-result" class="hidden mt-4"></div>
+</div>
+
+<script>
+    document.getElementById('network-action')?.addEventListener('change', (e) => {
+        const actions = ['scan','arp_spoof','dns_spoof','port_forward','relay','kerberos'];
+        actions.forEach(a => {
+            document.getElementById(`network-${a}-fields`)?.classList.toggle('hidden', e.target.value !== a);
+        });
+    });
+
+    document.body.addEventListener('htmx:afterSwap', (e) => {
+        if (e.detail.target.id === 'network-result') {
+            try {
+                const data = JSON.parse(e.detail.target.querySelector('pre')?.textContent || '{}');
+                if (data.results || data.scan_output || data.delegation) {
+                    let html = '<h4 class="text-sm font-semibold text-c2-text mt-4 mb-2">Results</h4>';
+                    if (data.scan_output) {
+                        html += '<pre class="mt-2 p-3 bg-c2-bg border border-c2-border rounded-lg font-mono text-xs max-h-96 overflow-auto">' + data.scan_output.slice(0, 5000) + '</pre>';
+                    }
+                    if (data.results) {
+                        html += '<pre class="mt-2 p-3 bg-c2-bg border border-c2-border rounded-lg font-mono text-sm max-h-96 overflow-auto">' + JSON.stringify(data.results, null, 2) + '</pre>';
+                    }
+                    if (data.delegation) {
+                        html += '<pre class="mt-2 p-3 bg-c2-bg border border-c2-border rounded-lg font-mono text-sm max-h-96 overflow-auto">' + JSON.stringify(data.delegation, null, 2) + '</pre>';
+                    }
+                    const div = document.createElement('div');
+                    div.className = 'mt-4';
+                    div.innerHTML = html;
+                    e.detail.target.appendChild(div);
+                }
+            } catch {}
+        }
+    });
+</script>

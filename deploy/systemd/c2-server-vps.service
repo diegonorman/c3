@@ -1,0 +1,16 @@
+[Unit]
+Description=C2 Async Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/root/c2-lab/c2
+ExecStart=/usr/bin/python3 /root/c2-lab/c2/c2_async_server.py --host 0.0.0.0 --port 4444
+Restart=on-failure
+RestartSec=5
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=-/etc/c2-dashboard.env
+
+[Install]
+WantedBy=multi-user.target

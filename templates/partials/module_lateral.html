@@ -1,0 +1,126 @@
+{# Module Lateral Movement Template #}
+<div class="module-form">
+    <div class="form-group">
+        <label>Action</label>
+        <select name="params[action]" id="lateral-action" class="form-select" hx-on:change="updateLateralForm()">
+            <option value="discover">Discover Network</option>
+            <option value="move_to">Move to Target</option>
+            <option value="move_all">Move to All Targets</option>
+            <option value="add_credential">Add Credential</option>
+            <option value="add_ssh_key">Add SSH Key</option>
+            <option value="graph">Show Movement Graph</option>
+            <option value="list_techniques">List Techniques</option>
+        </select>
+    </div>
+
+    <div id="lateral-discover-form" class="form-section">
+        <div class="form-group">
+            <label>CIDR (optional)</label>
+            <input type="text" name="params[cidr]" class="form-input" placeholder="192.168.1.0/24">
+        </div>
+        <div class="form-group">
+            <label>Ports (comma-separated)</label>
+            <input type="text" name="params[ports]" class="form-input" placeholder="22,135,139,445,3389,5985,5986">
+        </div>
+    </div>
+
+    <div id="lateral-move_to-form" class="form-section hidden">
+        <div class="form-group">
+            <label>Target IP</label>
+            <input type="text" name="params[target_ip]" class="form-input" placeholder="192.168.1.50" required>
+        </div>
+        <div class="form-group">
+            <label>Techniques (comma-separated)</label>
+            <input type="text" name="params[techniques]" class="form-input" placeholder="wmi,winrm,smb,ssh" value="wmi,winrm,ssh">
+        </div>
+    </div>
+
+    <div id="lateral-move_all-form" class="form-section hidden">
+        <div class="form-group">
+            <label>Techniques (comma-separated)</label>
+            <input type="text" name="params[techniques]" class="form-input" placeholder="wmi,winrm,ssh" value="wmi,winrm,ssh">
+        </div>
+        <div class="form-group">
+            <label>Max Targets</label>
+            <input type="number" name="params[max_targets]" class="form-input" value="10" min="1" max="50">
+        </div>
+    </div>
+
+    <div id="lateral-add_credential-form" class="form-section hidden">
+        <div class="form-row">
+            <div class="form-group">
+                <label>Username</label>
+                <input type="text" name="params[username]" class="form-input" required>
+            </div>
+            <div class="form-group">
+                <label>Domain (Windows)</label>
+                <input type="text" name="params[domain]" class="form-input" placeholder="CORP">
+            </div>
+        </div>
+        <div class="form-group">
+            <label>Secret (Password/Hash/Token)</label>
+            <input type="password" name="params[secret]" class="form-input" required>
+        </div>
+        <div class="form-row">
+            <div class="form-group">
+                <label>Type</label>
+                <select name="params[type]" class="form-select">
+                    <option value="password">Password</option>
+                    <option value="ntlm">NTLM Hash</option>
+                    <option value="ssh_key">SSH Key</option>
+                    <option value="api_key">API Key</option>
+                    <option value="session">Session Token</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <label>Domain</label>
+                <input type="text" name="params[domain]" class="form-input" placeholder="CORP">
+            </div>
+        </div>
+    </div>
+
+    <div id="lateral-add_ssh_key-form" class="form-section hidden">
+        <div class="form-row">
+            <div class="form-group">
+                <label>Username</label>
+                <input type="text" name="params[username]" class="form-input" required>
+            </div>
+        </div>
+        <div class="form-group">
+            <label>SSH Key Path</label>
+            <input type="text" name="params[key_path]" class="form-input" placeholder="~/.ssh/id_ed25519" required>
+        </div>
+    </div>
+
+    <div id="lateral-graph-form" class="form-section hidden">
+        <div class="alert alert-info">
+            Returns movement graph for visualization (nodes + edges).
+        </div>
+    </div>
+
+    <div id="lateral-list_techniques-form" class="form-section hidden">
+        <div class="alert alert-info">
+            Lists available lateral movement techniques for current platform.
+        </div>
+    </div>
+
+    <div class="form-actions">
+        <button type="submit" class="btn btn-primary" id="lateral-submit">
+            <span class="btn-text">Execute</span>
+            <span class="btn-loading hidden">Executing...</span>
+        </button>
+    </div>
+</div>
+
+<script>
+function updateLateralForm() {
+    const action = document.getElementById('lateral-action').value;
+    document.querySelectorAll('[id^="lateral-"][id$="-form"]').forEach(el => el.classList.add('hidden'));
+    document.getElementById('lateral-' + action + '-form').classList.remove('hidden');
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    updateLateralForm();
+    document.getElementById('lateral-action').addEventListener('change', updateLateralForm);
+});
+</script>

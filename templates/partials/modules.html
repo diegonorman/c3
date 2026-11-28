@@ -1,0 +1,62 @@
+<div data-modules-index class="space-y-5">
+    <div class="flex flex-wrap items-center justify-between gap-3 border-b border-c2-border pb-4">
+        <div>
+            <p class="text-xs uppercase tracking-widest text-c2-text-muted">Operations center</p>
+            <h1 class="text-xl font-semibold text-c2-text">Module workspace</h1>
+            <p class="text-xs text-c2-text-muted mt-1">Selecione um módulo para abrir seu painel operacional completo.</p>
+        </div>
+        <div class="flex items-center gap-2">
+            <span class="text-xs font-mono px-2 py-1 rounded border border-c2-primary/30 text-c2-primary bg-c2-primary-dim">Agent {{ selected_agent or '—' }}</span>
+            <button type="button" onclick="closeDetailPanel()" class="px-3 py-2 text-xs font-mono border border-c2-border rounded-lg text-c2-text-muted hover:text-c2-text">← Fleet</button>
+        </div>
+    </div>
+    <input data-module-search type="search" placeholder="Search modules..." class="w-full px-4 py-3 bg-c2-bg border border-c2-border rounded-xl text-c2-text font-mono text-sm">
+    <div class="grid grid-cols-1 xl:grid-cols-2 gap-3 scrollbar-thin max-h-[calc(100vh-310px)] overflow-y-auto">
+    {% for module in modules %}
+    <div class="bg-c2-surface-elevated/50 border border-c2-border rounded-xl p-4 hover:border-c2-primary/30 transition-all duration-200 module-card" data-module="{{ module.name }}" data-module-search-text="{{ module.name }} {{ module.description }} {{ module.platform }}">
+        <div class="flex items-start justify-between">
+            <div class="flex-1 min-w-0">
+                <div class="flex items-center gap-3">
+                    <div class="w-10 h-10 rounded-lg bg-c2-primary-dim border border-c2-primary/30 flex items-center justify-center flex-shrink-0">
+                        <svg class="w-5 h-5 text-c2-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4"></path>
+                        </svg>
+                    </div>
+                    <div>
+                        <h3 class="font-semibold text-c2-text capitalize">{{ module.name }}</h3>
+                        <p class="text-xs text-c2-text-muted mt-1">{{ module.description }}</p>
+                    </div>
+                </div>
+                <div class="mt-2 flex flex-wrap gap-1.5">
+                    {% for mitre in module.mitre %}
+                    <span class="px-2 py-0.5 bg-c2-info/10 border border-c2-info/30 text-c2-info text-xs font-mono rounded">{{ mitre }}</span>
+                    {% endfor %}
+                    <span class="px-2 py-0.5 bg-c2-warning/10 border border-c2-warning/30 text-c2-warning text-xs font-mono rounded">{{ module.platform }}</span>
+                </div>
+            </div>
+            <button
+                type="button"
+                onclick="openModulePage('{{ module.name }}')"
+                class="px-3 py-1.5 text-xs font-mono bg-c2-primary-dim border border-c2-primary/30 text-c2-primary rounded-lg hover:bg-c2-primary/20 transition shrink-0 ml-4"
+            >
+                Open module page
+            </button>
+        </div>
+    </div>
+    {% else %}
+    <div class="text-center py-12 text-c2-text-muted">
+        <svg class="w-12 h-12 mx-auto mb-4 opacity-30" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5"><path stroke-linecap="round" stroke-linejoin="round" d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4"></path></svg>
+        <p>No modules available</p>
+    </div>
+    {% endfor %}
+    </div>
+</div>
+
+<script>
+    // Auto-populate module params when Execute clicked
+    document.body.addEventListener('htmx:afterSwap', (e) => {
+        if (e.detail.target.id === 'detail-content') {
+            // Trigger module param load
+        }
+    });
+</script>

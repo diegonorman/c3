@@ -1,0 +1,45 @@
+<div class="space-y-3 scrollbar-thin max-h-[calc(100vh-200px)] overflow-y-auto">
+    {% for session in sessions %}
+    <div class="bg-c2-surface-elevated/50 border border-c2-border rounded-xl p-4 hover:border-c2-primary/30 transition-all duration-200">
+        <div class="flex items-center justify-between">
+            <div class="flex-1 min-w-0">
+                <h3 class="font-semibold text-c2-text truncate font-mono">{{ session.id }}</h3>
+                <p class="text-xs text-c2-text-muted font-mono mt-1">
+                    Started: {{ session.started }} {% if session.ended %}• Ended: {{ session.ended }}{% endif %}
+                </p>
+            </div>
+            <div class="flex items-center gap-4 text-sm text-c2-text-muted font-mono shrink-0">
+                <span class="px-2 py-0.5 bg-c2-info/10 border border-c2-info/30 rounded">{{ session.agents }} agents</span>
+                <span class="px-2 py-0.5 bg-c2-warning/10 border border-c2-warning/30 rounded">{{ session.commands }} commands</span>
+            </div>
+            <div class="flex items-center gap-2 shrink-0 ml-4">
+                <button type="button" onclick="openSessionDetail('{{ session.id }}')" class="px-3 py-1.5 text-xs font-mono bg-c2-primary-dim border border-c2-primary/30 text-c2-primary rounded-lg hover:bg-c2-primary/20 transition">View</button>
+                <a href="/api/sessions/{{ session.id }}/export?format=html" target="_blank" rel="noopener" class="px-3 py-1.5 text-xs font-mono bg-c2-info/10 border border-c2-info/30 text-c2-info rounded-lg hover:bg-c2-info/20 transition">Export HTML</a>
+            </div>
+        </div>
+    </div>
+    {% else %}
+    <div class="text-center py-12 text-c2-text-muted">
+        <svg class="w-12 h-12 mx-auto mb-4 opacity-30" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"></path></svg>
+        <p>No sessions recorded</p>
+    </div>
+    {% endfor %}
+</div>
+{% if commands %}
+<div class="mt-6 bg-c2-surface-elevated/50 border border-c2-border rounded-xl p-4">
+    <div class="flex items-center justify-between mb-3">
+        <h3 class="font-semibold text-c2-text">Command ledger</h3>
+        <span class="text-xs text-c2-text-muted font-mono">{{ commands|length }} recent records</span>
+    </div>
+    <div class="overflow-x-auto">
+        <table class="w-full text-left text-xs font-mono">
+            <thead class="text-c2-text-muted border-b border-c2-border"><tr><th class="py-2 pr-4">Command ID</th><th class="py-2 pr-4">Agent</th><th class="py-2 pr-4">Action</th><th class="py-2">Status</th></tr></thead>
+            <tbody>
+            {% for command in commands %}
+            <tr class="border-b border-c2-border/50"><td class="py-2 pr-4 text-c2-text-muted">{{ command.cmd_id[:12] }}…</td><td class="py-2 pr-4 text-c2-text">{{ command.agent_id }}</td><td class="py-2 pr-4 text-c2-text">{{ command.action }}</td><td class="py-2 {% if command.status == 'completed' %}text-c2-primary{% elif command.status in ['failed', 'expired'] %}text-c2-danger{% else %}text-c2-warning{% endif %}">{{ command.status }}</td></tr>
+            {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endif %}

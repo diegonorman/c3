@@ -1,0 +1,102 @@
+{# Module Injector Template #}
+<div class="module-form">
+    <div class="form-group">
+        <label>Action</label>
+        <select name="params[action]" id="inject-action" class="form-select" hx-on:change="updateInjectForm()">
+            <option value="inject">Inject Payload</option>
+            <option value="list_techniques">List Techniques</option>
+            <option value="check_env">Check Environment</option>
+            <option value="suggest">Suggest Technique</option>
+        </select>
+    </div>
+
+    <div id="inject-inject-form" class="form-section">
+        <div class="form-row">
+            <div class="form-group">
+                <label>Target PID</label>
+                <input type="number" name="params[pid]" class="form-input" placeholder="1234" required min="1">
+            </div>
+            <div class="form-group">
+                <label>Payload Type</label>
+                <select name="params[payload_type]" class="form-select">
+                    <option value="shellcode">Shellcode</option>
+                    <option value="dll">DLL (Reflective)</option>
+                    <option value="assembly">.NET Assembly</option>
+                </select>
+            </div>
+        </div>
+        <div class="form-group">
+            <label>Payload (Base64)</label>
+            <textarea name="params[payload_b64]" class="form-input" rows="4" placeholder="Base64 encoded shellcode/DLL/assembly" required></textarea>
+        </div>
+        <div class="form-row">
+            <div class="form-group">
+                <label>Technique</label>
+                <select name="params[technique]" class="form-select" id="inject-technique">
+                    <option value="auto">Auto-select</option>
+                    <optgroup label="Linux">
+                        <option value="ptrace">ptrace</option>
+                        <option value="process_vm_writev">process_vm_writev</option>
+                        <option value="memfd_create">memfd_create</option>
+                        <option value="ld_preload">LD_PRELOAD</option>
+                    </optgroup>
+                    <optgroup label="Windows">
+                        <option value="createremotethread">CreateRemoteThread</option>
+                        <option value="queueuserapc">QueueUserAPC</option>
+                        <option value="earlybird">Early Bird</option>
+                        <option value="thread_hijack">Thread Hijacking</option>
+                        <option value="reflective_dll">Reflective DLL</option>
+                        <option value="dotnet_assembly">.NET Assembly</option>
+                    </optgroup>
+                </select>
+            </div>
+        </div>
+    </div>
+
+    <div id="inject-list_techniques-form" class="form-section hidden">
+        <div class="alert alert-info">
+            Shows available injection techniques for current platform.
+        </div>
+    </div>
+
+    <div id="inject-check_env-form" class="form-section hidden">
+        <div class="alert alert-info">
+            Checks environment support for injection techniques (ptrace_scope, admin status, kernel version).
+        </div>
+    </div>
+
+    <div id="inject-suggest-form" class="form-section hidden">
+        <div class="form-group">
+            <label>Target PID (for context)</label>
+            <input type="number" name="params[pid]" class="form-input" placeholder="1234" min="1">
+        </div>
+        <div class="form-group">
+            <label>Target Platform</label>
+            <select name="params[target_platform]" class="form-select">
+                <option value="">Auto-detect</option>
+                <option value="linux">Linux</option>
+                <option value="windows">Windows</option>
+            </select>
+        </div>
+    </div>
+
+    <div class="form-actions">
+        <button type="submit" class="btn btn-primary" id="inject-submit">
+            <span class="btn-text">Execute</span>
+            <span class="btn-loading hidden">Executing...</span>
+        </button>
+    </div>
+</div>
+
+<script>
+function updateInjectForm() {
+    const action = document.getElementById('inject-action').value;
+    document.querySelectorAll('[id^="inject-"][id$="-form"]').forEach(el => el.classList.add('hidden'));
+    document.getElementById('inject-' + action + '-form').classList.remove('hidden');
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    updateInjectForm();
+    document.getElementById('inject-action').addEventListener('change', updateInjectForm);
+});
+</script>

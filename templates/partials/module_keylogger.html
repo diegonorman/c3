@@ -1,0 +1,57 @@
+<div class="bg-c2-surface-elevated/50 border border-c2-border rounded-xl p-6">
+    <div class="flex items-center justify-between mb-6">
+        <h2 class="text-lg font-semibold text-c2-text">Keylogger</h2>
+        <span id="keylogger-status" class="text-xs font-mono px-2 py-1 rounded-full bg-c2-surface-elevated text-c2-text-muted">Parado</span>
+    </div>
+
+    <div class="mb-6 rounded-lg border border-c2-info/30 bg-c2-info/10 p-4 text-sm text-c2-text-muted">
+        <p>Captura teclas digitadas no terminal do agente em tempo real e persiste em arquivo JSONL. Use <strong>Iniciar</strong> para começar, <strong>Parar</strong> para encerrar, e <strong>Ver eventos</strong> para exibir as teclas capturadas.</p>
+    </div>
+
+    <form hx-post="/api/module" hx-target="#keylogger-result" hx-swap="innerHTML" class="space-y-4">
+        <input type="hidden" name="agent_id" value="{{ request.query_params.get('agent_id', '') }}">
+        <input type="hidden" name="module" value="keylogger">
+        <input type="hidden" name="params[action]" id="keylogger-action" value="start">
+
+        <div class="grid grid-cols-3 gap-3">
+            <button type="submit" onclick="document.getElementById('keylogger-action').value='start'; document.getElementById('keylogger-status').textContent='Rodando'; document.getElementById('keylogger-status').className='text-xs font-mono px-2 py-1 rounded-full bg-c2-success/20 text-c2-success'" class="py-3 px-4 bg-c2-success/10 border border-c2-success/30 text-c2-success font-semibold rounded-xl hover:bg-c2-success/20 transition-all">Iniciar</button>
+            <button type="button" onclick="document.getElementById('keylogger-action').value='dump'; document.querySelector('#keylogger-result form button[type=submit]').click()" class="py-3 px-4 bg-c2-info/10 border border-c2-info/30 text-c2-info font-semibold rounded-xl hover:bg-c2-info/20 transition-all">Ver eventos</button>
+            <button type="submit" onclick="document.getElementById('keylogger-action').value='stop'; document.getElementById('keylogger-status').textContent='Parado'; document.getElementById('keylogger-status').className='text-xs font-mono px-2 py-1 rounded-full bg-c2-surface-elevated text-c2-text-muted'" class="py-3 px-4 bg-c2-danger/10 border border-c2-danger/30 text-c2-danger font-semibold rounded-xl hover:bg-c2-danger/20 transition-all">Parar</button>
+        </div>
+    </form>
+
+    <div id="keylogger-result" class="mt-4"></div>
+
+    <script>
+        document.body.addEventListener('htmx:afterSwap', (e) => {
+            if (e.detail.target.id === 'keylogger-result') {
+                try {
+                    const data = JSON.parse(e.detail.target.querySelector('pre')?.textContent || '{}');
+                    if (data.keys && data.keys.length > 0) {
+                        const rows = data.keys.map(k => {
+                            const ts = new Date((k.timestamp || 0) * 1000).toLocaleTimeString();
+                            return `<tr class="border-b border-c2-border/50 hover:bg-c2-surface-elevated"><td class="p-2 text-c2-text-muted text-xs">${ts}</td><td class="p-2 text-c2-text font-mono text-sm">${k.key}</td></tr>`;
+                        }).join('');
+                        e.detail.target.innerHTML = `<div class="rounded-xl border border-c2-info/30 bg-c2-bg p-4">
+                            <div class="flex items-center justify-between mb-3">
+                                <h3 class="font-semibold text-c2-text">Teclas capturadas</h3>
+                                <span class="text-xs font-mono text-c2-info">${data.count} eventos</span>
+                            </div>
+                            <div class="max-h-64 overflow-auto">
+                                <table class="w-full text-xs font-mono">
+                                    <thead class="sticky top-0 bg-c2-bg"><tr class="border-b border-c2-border text-left text-c2-text-muted"><th class="p-2">Hora</th><th class="p-2">Tecla</th></tr></thead>
+                                    <tbody>${rows}</tbody>
+                                </table>
+                            </div>
+                        </div>`;
+                    } else if (data.success && !data.keys) {
+                        const msg = data.status || data.error || 'Sem eventos';
+                        e.detail.target.innerHTML = `<div class="rounded-xl border border-c2-border bg-c2-bg p-4 text-sm text-c2-text-muted">${msg}</div>`;
+                    }
+                } catch {}
+            }
+        });
+    </script>
+</div>
+
+

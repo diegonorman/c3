@@ -1,0 +1,16 @@
+[Unit]
+Description=C2 Payload Server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/c2
+ExecStart=/usr/bin/python3 /opt/c2/secure_payload_server.py --port 8000 --cert-dir /opt/c2/certs --auto-stage-path /claude
+Restart=on-failure
+RestartSec=5
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=-/etc/c2-dashboard.env
+
+[Install]
+WantedBy=multi-user.target

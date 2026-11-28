@@ -1,0 +1,54 @@
+<div class="bg-c2-surface-elevated/50 border border-c2-border rounded-xl p-6">
+    <div class="flex items-center justify-between mb-6">
+        <h2 class="text-lg font-semibold text-c2-text">Screenshot</h2>
+    </div>
+
+    <form data-capture-module="screenshot" class="space-y-4">
+        <input type="hidden" name="agent_id" value="{{ request.query_params.get('agent_id', '') }}">
+        <input type="hidden" name="module" value="screenshot">
+
+        <details class="bg-c2-bg/40 border border-c2-border rounded-lg p-3">
+            <summary class="cursor-pointer text-xs font-mono text-c2-text-muted">Advanced options</summary>
+        <div class="mt-3">
+            <label class="block text-xs font-medium text-c2-text-muted uppercase tracking-wider mb-2">Quality (1-100)</label>
+            <input type="number" name="params[quality]" value="80" min="1" max="100" class="w-full px-4 py-3 bg-c2-bg border border-c2-border rounded-xl text-c2-text font-mono text-sm focus:outline-none focus:ring-2 focus:ring-c2-primary/50 focus:border-c2-primary">
+        </div>
+        </details>
+
+        <div>
+            <label class="block text-xs font-medium text-c2-text-muted uppercase tracking-wider mb-2">Display (Linux X11)</label>
+            <input type="text" name="params[display]" value=":0" class="w-full px-4 py-3 bg-c2-bg border border-c2-border rounded-xl text-c2-text font-mono text-sm focus:outline-none focus:ring-2 focus:ring-c2-primary/50 focus:border-c2-primary" placeholder=":0">
+        </div>
+
+        <button type="submit" class="w-full py-3 px-4 bg-c2-primary text-c2-bg font-semibold rounded-xl hover:bg-c2-primary-hover transition-all">Capture Screenshot</button>
+    </form>
+
+    <div id="module-result" class="hidden mt-4"></div>
+</div>
+
+<script>
+    document.body.addEventListener('htmx:afterSwap', (e) => {
+        if (e.detail.target.id === 'module-result') {
+            try {
+                const target = e.detail.target;
+                const data = JSON.parse(target.textContent || '{}');
+                target.classList.remove('hidden');
+                target.textContent = '';
+                if (data.data_b64) {
+                    const img = document.createElement('img');
+                    img.src = 'data:image/png;base64,' + data.data_b64;
+                    img.className = 'mt-4 max-w-full rounded-lg border border-c2-border';
+                    img.style.maxHeight = '500px';
+                    target.appendChild(img);
+                    const download = document.createElement('a');
+                    download.href = img.src; download.download = 'screenshot-' + Date.now() + '.png';
+                    download.textContent = 'Download PNG';
+                    download.className = 'inline-block mt-3 px-3 py-2 text-xs font-mono text-c2-primary bg-c2-primary-dim border border-c2-primary/30 rounded-lg';
+                    target.appendChild(download);
+                } else {
+                    target.textContent = data.error || 'Screenshot failed';
+                }
+            } catch (error) { /* result may be a normal error response */ }
+        }
+    });
+</script>

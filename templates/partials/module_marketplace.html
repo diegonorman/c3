@@ -1,0 +1,212 @@
+{# Module Marketplace Template #}
+<div class="module-form">
+    <div class="form-group">
+        <label>Action</label>
+        <select name="params[action]" id="marketplace-action" class="form-select" hx-on:change="updateMarketplaceForm()">
+            <option value="refresh_catalog">Refresh Catalog</option>
+            <option value="list_available">List Available Modules</option>
+            <option value="list_installed">List Installed Modules</option>
+            <option value="install">Install Module</option>
+            <option value="uninstall">Uninstall Module</option>
+            <option value="rollback">Rollback Module</option>
+            <option value="protocol_send">Encode Protocol v3</option>
+            <option value="protocol_recv">Decode Protocol v3</option>
+            <option value="stream_send">Stream Send</option>
+        </select>
+    </div>
+
+    <div id="marketplace-refresh_catalog-form" class="form-section">
+        <div class="form-row">
+            <div class="form-group">
+                <label>Catalog URL</label>
+                <input type="url" name="params[catalog_url]" class="form-input" placeholder="https://marketplace.example.com/catalog.json" required>
+            </div>
+            <div class="form-group">
+                <label>Public Key (Base64 Ed25519)</label>
+                <input type="text" name="params[public_key_b64]" class="form-input" placeholder="Base64 Ed25519 public key" required>
+            </div>
+        </div>
+        <div class="form-group">
+            <label>Local Cache Path</label>
+            <input type="text" name="params[local_cache]" class="form-input" placeholder="~/c2-lab-files/modules">
+        </div>
+    </div>
+
+    <div id="marketplace-install-form" class="form-section hidden">
+        <div class="form-row">
+            <div class="form-group">
+                <label>Catalog URL</label>
+                <input type="url" name="params[catalog_url]" class="form-input" placeholder="https://marketplace.example.com/catalog.json" required>
+            </div>
+            <div class="form-group">
+                <label>Public Key (Base64 Ed25519)</label>
+                <input type="text" name="params[public_key_b64]" class="form-input" placeholder="Base64 Ed25519 public key" required>
+            </div>
+        </div>
+        <div class="form-row">
+            <div class="form-group">
+                <label>Module Name</label>
+                <input type="text" name="params[name]" class="form-input" placeholder="screenshot" required>
+            </div>
+            <div class="form-group">
+                <label>Version (optional)</label>
+                <input type="text" name="params[version]" class="form-input" placeholder="1.2.0">
+            </div>
+        </div>
+        <div class="form-group">
+            <label>Local Cache Path</label>
+            <input type="text" name="params[local_cache]" class="form-input" placeholder="~/c2-lab-files/modules">
+        </div>
+    </div>
+
+    <div id="marketplace-uninstall-form" class="form-section hidden">
+        <div class="form-row">
+            <div class="form-group">
+                <label>Catalog URL</label>
+                <input type="url" name="params[catalog_url]" class="form-input" placeholder="https://marketplace.example.com/catalog.json" required>
+            </div>
+            <div class="form-group">
+                <label>Public Key (Base64 Ed25519)</label>
+                <input type="text" name="params[public_key_b64]" class="form-input" placeholder="Base64 Ed25519 public key" required>
+            </div>
+        </div>
+        <div class="form-group">
+            <label>Module Name</label>
+            <input type="text" name="params[name]" class="form-input" placeholder="screenshot" required>
+        </div>
+        <div class="form-group">
+            <label>Local Cache Path</label>
+            <input type="text" name="params[local_cache]" class="form-input" placeholder="~/c2-lab-files/modules">
+        </div>
+    </div>
+
+    <div id="marketplace-list_available-form" class="form-section hidden">
+        <div class="form-row">
+            <div class="form-group">
+                <label>Catalog URL</label>
+                <input type="url" name="params[catalog_url]" class="form-input" placeholder="https://marketplace.example.com/catalog.json" required>
+            </div>
+            <div class="form-group">
+                <label>Public Key (Base64 Ed25519)</label>
+                <input type="text" name="params[public_key_b64]" class="form-input" placeholder="Base64 Ed25519 public key" required>
+            </div>
+        </div>
+        <div class="form-group">
+            <label>Local Cache Path</label>
+            <input type="text" name="params[local_cache]" class="form-input" placeholder="~/c2-lab-files/modules">
+        </div>
+    </div>
+
+    <div id="marketplace-list_installed-form" class="form-section hidden">
+        <div class="form-row">
+            <div class="form-group">
+                <label>Catalog URL</label>
+                <input type="url" name="params[catalog_url]" class="form-input" placeholder="https://marketplace.example.com/catalog.json" required>
+            </div>
+            <div class="form-group">
+                <label>Public Key (Base64 Ed25519)</label>
+                <input type="text" name="params[public_key_b64]" class="form-input" placeholder="Base64 Ed25519 public key" required>
+            </div>
+        </div>
+        <div class="form-group">
+            <label>Local Cache Path</label>
+            <input type="text" name="params[local_cache]" class="form-input" placeholder="~/c2-lab-files/modules">
+        </div>
+    </div>
+
+    <div id="marketplace-rollback-form" class="form-section hidden">
+        <div class="form-group">
+            <label>Module Name</label>
+            <input type="text" name="params[name]" class="form-input" placeholder="screenshot" required>
+        </div>
+    </div>
+
+    <div id="marketplace-protocol_send-form" class="form-section hidden">
+        <div class="form-row">
+            <div class="form-group">
+                <label>Crypto Key (Hex)</label>
+                <input type="text" name="params[crypto_key]" class="form-input" placeholder="32 bytes hex">
+            </div>
+            <div class="form-group">
+                <label>HMAC Key (Hex)</label>
+                <input type="text" name="params[hmac_key]" class="form-input" placeholder="32 bytes hex">
+            </div>
+        </div>
+        <div class="form-group">
+            <label>Message (JSON)</label>
+            <textarea name="params[message]" class="form-input" rows="4" placeholder='{"type": "command", "cmd": "whoami"}'></textarea>
+        </div>
+        <div class="form-row">
+            <div class="form-group">
+                <label>Flags</label>
+                <input type="number" name="params[flags]" class="form-input" value="0" min="0" max="7">
+            </div>
+            <div class="form-group">
+                <label>Chunk ID</label>
+                <input type="number" name="params[chunk_id]" class="form-input" value="0">
+            </div>
+            <div class="form-group">
+                <label>Total Chunks</label>
+                <input type="number" name="params[total_chunks]" class="form-input" value="1">
+            </div>
+        </div>
+    </div>
+
+    <div id="marketplace-protocol_recv-form" class="form-section hidden">
+        <div class="form-row">
+            <div class="form-group">
+                <label>Crypto Key (Hex)</label>
+                <input type="text" name="params[crypto_key]" class="form-input" placeholder="32 bytes hex">
+            </div>
+            <div class="form-group">
+                <label>HMAC Key (Hex)</label>
+                <input type="text" name="params[hmac_key]" class="form-input" placeholder="32 bytes hex">
+            </div>
+        </div>
+        <div class="form-group">
+            <label>Envelope Data (Base64)</label>
+            <textarea name="params[data_b64]" class="form-input" rows="4" placeholder="Base64 encoded envelope"></textarea>
+        </div>
+    </div>
+
+    <div id="marketplace-stream_send-form" class="form-section hidden">
+        <div class="form-row">
+            <div class="form-group">
+                <label>Crypto Key (Hex)</label>
+                <input type="text" name="params[crypto_key]" class="form-input" placeholder="32 bytes hex">
+            </div>
+            <div class="form-group">
+                <label>HMAC Key (Hex)</label>
+                <input type="text" name="params[hmac_key]" class="form-input" placeholder="32 bytes hex">
+            </div>
+        </div>
+        <div class="form-group">
+            <label>Message (JSON)</label>
+            <textarea name="params[message]" class="form-input" rows="4" placeholder='{"type": "exfil", "data": "..."}'></textarea>
+        </div>
+        <div class="form-group">
+            <label>Chunk Size</label>
+            <input type="number" name="params[chunk_size]" class="form-input" value="65536" min="1024" max="1048576">
+        </div>
+    </div>
+
+    <div class="form-actions">
+        <button type="submit" class="btn btn-primary" id="marketplace-submit">
+            <span class="btn-text">Execute</span>
+            <span class="btn-loading hidden">Executing...</span>
+        </button>
+    </div>
+</div>
+
+<script>
+function updateMarketplaceForm() {
+    const action = document.getElementById('marketplace-action').value;
+    document.querySelectorAll('[id^="marketplace-"][id$="-form"]').forEach(el => el.classList.add('hidden'));
+    document.getElementById('marketplace-' + action + '-form').classList.remove('hidden');
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+    updateMarketplaceForm();
+    document.getElementById('marketplace-action').addEventListener('change', updateMarketplaceForm);
+});
+</script>

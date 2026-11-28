@@ -1,0 +1,105 @@
+name: Build Agent Binaries
+
+on:
+  push:
+    branches: [ master ]
+  pull_request:
+    branches: [ master ]
+  workflow_dispatch:
+
+jobs:
+  build-linux:
+    name: Linux — ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux/amd64
+            dockerfile: build/Dockerfile.cross
+            output: dist/linux/x86_64
+          - target: linux/arm64
+            dockerfile: build/Dockerfile.cross
+            output: dist/linux/aarch64
+          - target: linux/arm/v7
+            dockerfile: build/Dockerfile.cross
+            output: dist/linux/armv7l
+          - target: linux/amd64-musl
+            dockerfile: build/Dockerfile.cross.alpine
+            output: dist/linux/x86_64-musl
+          - target: linux/arm64-musl
+            dockerfile: build/Dockerfile.cross.alpine
+            output: dist/linux/aarch64-musl
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build ${{ matrix.target }}
+        run: |
+          docker buildx build \
+            --platform ${{ matrix.target == 'linux/amd64-musl' && 'linux/amd64' || matrix.target == 'linux/arm64-musl' && 'linux/arm64' || matrix.target }} \
+            --file ${{ matrix.dockerfile }} \
+            --output type=local,dest=${{ matrix.output }} \
+            --build-arg USE_UPX=0 \
+            .
+
+      - name: Validate binary
+        run: |
+          BIN=$(find ${{ matrix.output }} -name "c2-agent" -type f -executable 2>/dev/null | head -1)
+          if [ -z "$BIN" ]; then
+            echo "Binary not found"
+            exit 1
+          fi
+          echo "Found: $BIN ($(stat -c%s "$BIN") bytes)"
+          file "$BIN"
+          sha256sum "$BIN"
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: c2-agent-${{ matrix.target }}
+          path: ${{ matrix.output }}/c2-agent
+          retention-days: 30
+
+  build-windows:
+    name: Windows x64
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          pip install pyinstaller --break-system-packages
+          pip install aiohttp cryptography msgpack pyyaml pyjwt pyopenssl psutil fastapi uvicorn httpx jinja2 --break-system-packages
+
+      - name: Build Windows EXE
+        run: python agent/compile.py --platform windows --clean
+
+      - name: Validate EXE
+        run: |
+          $bin = Get-ChildItem -Path dist\windows -Filter "c2-agent-windows.exe" -Recurse | Select-Object -First 1
+          if (-not $bin) {
+            Write-Host "EXE not found"
+            exit 1
+          }
+          Write-Host "Found: $($bin.FullName) ($($bin.Length) bytes)"
+          Get-FileHash $bin.FullName -Algorithm SHA256
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: c2-agent-windows-x64
+          path: dist/windows/c2-agent-windows.exe
+          retention-days: 30

@@ -1,0 +1,1108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>C2 Dashboard</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="/static/htmx.min.js?v=1.9.10"></script>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        'c2-bg': '#0a0a0f',
+                        'c2-surface': '#12121a',
+                        'c2-surface-elevated': '#1a1a26',
+                        'c2-border': '#2a2a3e',
+                        'c2-primary': '#00d4aa',
+                        'c2-primary-hover': '#00ffcc',
+                        'c2-primary-dim': '#00d4aa20',
+                        'c2-text': '#e8e8f0',
+                        'c2-text-muted': '#7a7a9a',
+                        'c2-danger': '#ff4757',
+                        'c2-warning': '#ffa502',
+                        'c2-info': '#3742fa',
+                    },
+                    fontFamily: {
+                        'mono': ['JetBrains Mono', 'monospace'],
+                        'sans': ['Inter', 'sans-serif'],
+                    },
+                }
+            }
+        }
+    </script>
+    <style>
+        * { font-family: 'Inter', sans-serif; }
+        .font-mono { font-family: 'JetBrains Mono', monospace; }
+        .bg-grid { background-image: linear-gradient(rgba(0,212,170,0.02) 1px, transparent 1px), linear-gradient(90deg, rgba(0,212,170,0.02) 1px, transparent 1px); background-size: 60px 60px; }
+        .scrollbar-thin::-webkit-scrollbar { width: 6px; height: 6px; }
+        .scrollbar-thin::-webkit-scrollbar-track { background: #0a0a0f; }
+        .scrollbar-thin::-webkit-scrollbar-thumb { background: #2a2a3e; border-radius: 3px; }
+        .scrollbar-thin::-webkit-scrollbar-thumb:hover { background: #00d4aa40; }
+        #detail-panel.terminal-mode { width: min(92vw, 1100px) !important; }
+    </style>
+</head>
+<body class="bg-c2-bg text-c2-text min-h-screen font-sans bg-grid">
+    <!-- WebSocket for real-time updates -->
+    <script>
+        let ws = null;
+        let reconnectAttempts = 0;
+        let knownAgents = [];
+
+        function setLiveStatus(connected, text) {
+            const badge = document.getElementById('live-status');
+            if (!badge) return;
+            badge.className = `hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-lg border ${connected ? 'bg-c2-primary-dim border-c2-primary/30 text-c2-primary' : 'bg-c2-danger/10 border-c2-danger/30 text-c2-danger'}`;
+            badge.querySelector('span:last-child').textContent = text;
+            badge.querySelector('span:first-child').className = `w-1.5 h-1.5 rounded-full ${connected ? 'bg-c2-primary animate-pulse' : 'bg-c2-danger'}`;
+        }
+
+        function connectWS() {
+            const token = document.cookie.split('; ').find(row => row.startsWith('token='))?.split('=')[1];
+            if (!token) return;
+
+            const wsProtocol = window.location.protocol === 'https:' ? 'wss' : 'ws';
+            ws = new WebSocket(`${wsProtocol}://${window.location.host}/ws?token=${token}`);
+
+            ws.onopen = () => {
+                console.log('[WS] Connected');
+                reconnectAttempts = 0;
+                setLiveStatus(true, 'Live');
+            };
+
+            ws.onmessage = (event) => {
+                try {
+                    const msg = JSON.parse(event.data);
+                    handleWSMessage(msg);
+                } catch (e) {}
+            };
+
+            ws.onclose = () => {
+                console.log('[WS] Disconnected');
+                setLiveStatus(false, 'Reconnecting');
+                reconnectAttempts++;
+                setTimeout(connectWS, Math.min(30000, 1000 * Math.pow(2, Math.min(reconnectAttempts, 5))));
+            };
+
+            ws.onerror = (err) => console.error('[WS] Error', err);
+        }
+
+        async function loadInitialAgents() {
+            try {
+                const response = await fetch('/api/agents', {credentials: 'same-origin'});
+                if (!response.ok) return;
+                const agents = await response.json();
+                updateAgentList(agents);
+            } catch (e) {
+                console.error('[API] Failed to load agents', e);
+            }
+        }
+
+        function moduleAgentOptions(selected) {
+            const list = Array.isArray(knownAgents) ? knownAgents : [];
+            if (!list.length) return `<option value="${htmlEscape(String(selected || ''))}">Agent ${htmlEscape(String(selected || '—'))}</option>`;
+            return list.map(agent => {
+                const id = String(agent.agent_id);
+                const label = agent.name || `${agent.platform || 'agent'} • ${agent.hostname || id}`;
+                return `<option value="${htmlEscape(id)}" ${id === String(selected || '') ? 'selected' : ''}>${htmlEscape(label)} · ID ${htmlEscape(id)}</option>`;
+            }).join('');
+        }
+
+        function switchModuleAgent(select) {
+            const params = new URLSearchParams(window.__currentModuleUrl || '');
+            params.set('agent_id', select.value);
+            loadMainContent(`/partials/module-params?module=${encodeURIComponent(params.get('module') || '')}&agent_id=${encodeURIComponent(select.value)}`);
+        }
+
+        function hideDetailPanel() {
+            const panel = document.getElementById('detail-panel');
+            if (!panel) return;
+            panel.classList.add('hidden');
+            panel.style.display = 'none';
+        }
+
+        async function loadMainContent(url) {
+            const target = document.getElementById('main-content');
+            if (!target) return;
+            hideDetailPanel();
+            target.innerHTML = '<p class="text-c2-text-muted text-center py-16">Loading...</p>';
+            try {
+                const response = await fetch(url, {credentials: 'same-origin'});
+                const body = response.ok ? await response.text() : `<p class="text-c2-danger">Failed to load page (${response.status})</p>`;
+                if (response.ok && url.includes('/partials/module-params')) {
+                    const params = new URL(url, window.location.origin).searchParams;
+                    const agentId = params.get('agent_id') || '';
+                    const moduleName = params.get('module') || 'module';
+                    window.__currentModuleUrl = url;
+                    target.innerHTML = `<div class="mb-6 flex flex-wrap items-center gap-3 border-b border-c2-border pb-4"><button type="button" onclick="loadMainContent('/partials/modules?agent_id=${encodeURIComponent(agentId)}')" class="px-3 py-2 text-xs font-mono text-c2-primary bg-c2-primary-dim border border-c2-primary/30 rounded-lg">← Modules</button><div><p class="text-xs uppercase tracking-widest text-c2-text-muted">Module page</p><h1 class="text-xl font-semibold text-c2-text capitalize">${moduleName}</h1></div><label class="ml-auto flex items-center gap-2 text-xs text-c2-text-muted">Agent<select onchange="switchModuleAgent(this)" class="px-2 py-2 bg-c2-surface-elevated border border-c2-border rounded-lg text-c2-text font-mono">${moduleAgentOptions(agentId)}</select></label></div>${body}`;
+                } else {
+                    target.innerHTML = body;
+                }
+                wireWalletModule(target);
+                wireNetworkModule(target);
+                wirePrivilegeModule(target);
+                wirePivotModule(target);
+                wirePivotActionForms(target);
+                wireProcessModule(target);
+                wireTunnelAuditModule(target);
+                if (window.htmx) htmx.process(target);
+                wireCaptureModule(target);
+                wireFileBrowser(target);
+                wireKeylogger(target);
+                wireModuleIndex(target);
+                wireC2Module(target);
+            } catch (error) {
+                target.innerHTML = `<p class="text-c2-danger">Failed to load page: ${error.message}</p>`;
+            }
+        }
+
+        async function openSessionDetail(sessionId) {
+            const target = document.getElementById('main-content');
+            if (!target) return;
+            hideDetailPanel();
+            target.innerHTML = '<p class="text-c2-text-muted text-center py-16">Loading session...</p>';
+            try {
+                const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}`, {credentials:'same-origin'});
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.detail || 'Session not found');
+                const commands = Array.isArray(data.commands) ? data.commands : [];
+                const agentCount = Array.isArray(data.agents) ? data.agents.length : Object.keys(data.agents || {}).length;
+                target.innerHTML = `<div class="space-y-6"><div class="flex items-center justify-between border-b border-c2-border pb-4"><div><p class="text-xs uppercase tracking-widest text-c2-primary font-mono">Session report</p><h2 class="text-2xl font-semibold text-c2-text mt-1">${htmlEscape(String(data.id || sessionId))}</h2></div><button type="button" onclick="loadMainContent('/partials/sessions')" class="px-3 py-2 text-xs font-mono border border-c2-border rounded-lg text-c2-text-muted">← Sessions</button></div><div class="grid grid-cols-1 md:grid-cols-3 gap-3"><div class="rounded-xl border border-c2-border bg-c2-bg p-4"><span class="text-xs uppercase text-c2-text-muted">Agents</span><div class="mt-2 text-2xl font-semibold text-c2-text">${agentCount}</div></div><div class="rounded-xl border border-c2-border bg-c2-bg p-4"><span class="text-xs uppercase text-c2-text-muted">Commands</span><div class="mt-2 text-2xl font-semibold text-c2-text">${commands.length}</div></div><div class="rounded-xl border border-c2-border bg-c2-bg p-4"><span class="text-xs uppercase text-c2-text-muted">Export</span><a class="mt-2 inline-block text-sm text-c2-primary" target="_blank" rel="noopener" href="/api/sessions/${encodeURIComponent(sessionId)}/export?format=html">Open HTML report</a></div></div><div class="rounded-xl border border-c2-border bg-c2-bg p-4"><h3 class="font-semibold text-c2-text mb-3">Activity</h3><div class="overflow-auto"><table class="w-full text-xs font-mono"><thead><tr class="border-b border-c2-border text-left text-c2-text-muted"><th class="p-2">Time</th><th class="p-2">Agent</th><th class="p-2">Action</th><th class="p-2">Status</th><th class="p-2">Command ID</th></tr></thead><tbody>${commands.map(command => `<tr class="border-b border-c2-border/50"><td class="p-2 text-c2-text-muted">${htmlEscape(String(command.completed_at || command.sent_at || command.created_at || '—'))}</td><td class="p-2">${htmlEscape(String(command.agent_id ?? '—'))}</td><td class="p-2">${htmlEscape(String(command.action || '—'))}</td><td class="p-2">${htmlEscape(String(command.status || '—'))}</td><td class="p-2 text-c2-text-muted">${htmlEscape(String(command.cmd_id || '').slice(0, 12))}</td></tr>`).join('') || '<tr><td colspan="5" class="p-4 text-c2-text-muted">No commands recorded.</td></tr>'}</tbody></table></div></div></div>`;
+            } catch (error) { target.innerHTML = `<div class="rounded-xl border border-c2-danger/30 bg-c2-bg p-4 text-c2-danger">${htmlEscape(error.message)}</div>`; }
+        }
+
+        async function openModulePage(moduleName) {
+            let agent = knownAgents.find(item => String(item.status || '').toLowerCase() === 'active');
+            if (!agent) {
+                try {
+                    const response = await fetch('/api/agents', {credentials: 'same-origin'});
+                    const agents = response.ok ? await response.json() : [];
+                    const list = Array.isArray(agents) ? agents : Object.values(agents);
+                    agent = list.find(item => String(item.status || '').toLowerCase() === 'active') || list[0];
+                } catch (_) {}
+            }
+            if (!agent) {
+                loadMainContent('/partials/modules');
+                return;
+            }
+            loadMainContent(`/partials/module-params?module=${encodeURIComponent(moduleName)}&agent_id=${encodeURIComponent(agent.agent_id)}`);
+        }
+
+        async function loadPanelContent(url) {
+            const panel = document.getElementById('detail-panel');
+            const content = document.getElementById('detail-content');
+            if (!panel || !content) return;
+            panel.classList.toggle('terminal-mode', url.includes('command-builder'));
+            content.innerHTML = '<p class="text-c2-text-muted text-center py-12">Loading details...</p>';
+            panel.classList.remove('hidden');
+            panel.style.display = 'block';
+            try {
+                const response = await fetch(url, {credentials: 'same-origin'});
+                const body = response.ok ? await response.text() : `<p class="text-c2-danger">Failed to load panel (${response.status})</p>`;
+                if (response.ok && url.includes('/partials/module-params')) {
+                    const params = new URL(url, window.location.origin).searchParams;
+                    const agentId = params.get('agent_id') || '';
+                    const moduleName = params.get('module') || 'module';
+                    content.innerHTML = `<div class="mb-5"><div class="flex flex-wrap items-center gap-2 mb-3"><button type="button" onclick="loadPanelContent('/partials/modules?agent_id=${encodeURIComponent(agentId)}')" class="inline-flex items-center gap-2 px-3 py-2 text-xs font-mono text-c2-primary bg-c2-primary-dim border border-c2-primary/30 rounded-lg hover:bg-c2-primary/20">← Modules</button><button type="button" onclick="closeDetailPanel()" class="inline-flex items-center gap-2 px-3 py-2 text-xs font-mono text-c2-text-muted bg-c2-surface-elevated border border-c2-border rounded-lg hover:text-c2-text">← Fleet</button></div><div class="flex items-center justify-between border-b border-c2-border pb-4"><div><p class="text-xs uppercase tracking-widest text-c2-text-muted">Module workspace</p><h1 class="text-xl font-semibold text-c2-text capitalize">${moduleName}</h1></div><span class="text-xs font-mono px-2 py-1 rounded border border-c2-primary/30 text-c2-primary bg-c2-primary-dim">Agent ${agentId || '—'}</span></div></div>${body}`;
+                } else if (response.ok && url.includes('/partials/command-builder')) {
+                    const params = new URL(url, window.location.origin).searchParams;
+                    const agentId = params.get('agent_id') || '';
+                    const back = agentId ? `loadAgentDetail(${Number(agentId)})` : 'closeDetailPanel()';
+                    content.innerHTML = `<div class="flex gap-2 mb-4"><button type="button" onclick="${back}" class="inline-flex items-center gap-2 px-3 py-2 text-xs font-mono text-c2-primary bg-c2-primary-dim border border-c2-primary/30 rounded-lg hover:bg-c2-primary/20">← Agent details</button><button type="button" onclick="closeDetailPanel()" class="inline-flex items-center gap-2 px-3 py-2 text-xs font-mono text-c2-text-muted bg-c2-surface-elevated border border-c2-border rounded-lg hover:text-c2-text">← Fleet</button></div>${body}`;
+                } else {
+                    content.innerHTML = body;
+                }
+                wireWalletModule(content);
+                wireNetworkModule(content);
+                wirePrivilegeModule(content);
+                wirePivotModule(content);
+                wirePivotActionForms(content);
+                wireProcessModule(content);
+                wireTunnelAuditModule(content);
+                if (window.htmx) htmx.process(content);
+                wireTerminal(content);
+                wireCaptureModule(content);
+                wireFileBrowser(content);
+                wireKeylogger(content);
+                wireModuleIndex(content);
+                wireC2Module(content);
+            } catch (error) {
+                content.innerHTML = `<p class="text-c2-danger">Failed to load agent details</p>`;
+            }
+        }
+
+        function wireC2Module(root) {
+            const form = root.querySelector('form input[name="module"][value="c2"]')?.closest('form');
+            if (!form || form.dataset.wired === '1') return;
+            form.dataset.wired = '1';
+            const result = root.querySelector('#c2-result');
+            const button = form.querySelector('button[type="submit"]');
+            const action = form.querySelector('[name="params[action]"]');
+            form.addEventListener('submit', async event => {
+                event.preventDefault();
+                if (button) { button.disabled = true; button.textContent = 'Executing...'; }
+                if (result) result.innerHTML = '<div class="rounded-lg border border-c2-border bg-c2-bg p-4 text-sm text-c2-text-muted">Executing...</div>';
+                try {
+                    const response = await fetch('/api/module', {method:'POST', credentials:'same-origin', body:new FormData(form)});
+                    const data = await response.json();
+                    const payload = data.result || data;
+                    const title = action?.selectedOptions?.[0]?.textContent || action?.value || 'Module action';
+                    if (!result) return;
+                    const statusOk = response.ok && !payload.error;
+                    const entries = Object.entries(payload || {}).filter(([key]) => key !== 'success' && key !== 'modules');
+                    const rows = entries.map(([key, value]) => `<div class="flex flex-col gap-1 rounded-lg border border-c2-border bg-c2-bg/60 p-3"><span class="text-[10px] uppercase tracking-wider text-c2-text-muted">${htmlEscape(key.replaceAll('_', ' '))}</span><span class="text-sm text-c2-text break-words">${htmlEscape(typeof value === 'object' ? JSON.stringify(value) : String(value))}</span></div>`).join('');
+                    const modules = Array.isArray(payload?.modules) ? `<div class="mt-4"><p class="text-xs uppercase tracking-wider text-c2-text-muted mb-2">Available modules (${payload.modules.length})</p><div class="flex flex-wrap gap-2">${payload.modules.map(item => `<span class="px-2 py-1 rounded-lg border border-c2-primary/30 bg-c2-primary-dim text-xs font-mono text-c2-primary">${htmlEscape(String(item))}</span>`).join('')}</div></div>` : '';
+                    result.innerHTML = `<div class="rounded-xl border ${statusOk ? 'border-c2-primary/30' : 'border-c2-danger/30'} bg-c2-surface-elevated/70 p-4"><div class="flex items-center justify-between mb-4"><h3 class="font-semibold text-c2-text">${htmlEscape(title)}</h3><span class="text-xs font-mono ${statusOk ? 'text-c2-primary' : 'text-c2-danger'}">${statusOk ? 'completed' : 'failed'}</span></div><div class="grid grid-cols-1 md:grid-cols-2 gap-3">${rows || '<p class="text-sm text-c2-text-muted">No details returned.</p>'}</div>${modules}</div>`;
+                } catch (error) {
+                    if (result) result.innerHTML = `<div class="rounded-lg border border-c2-danger/30 bg-c2-danger/10 p-4 text-sm text-c2-danger">${htmlEscape(error.message)}</div>`;
+                } finally {
+                    if (button) { button.disabled = false; button.textContent = 'Execute'; }
+                }
+            });
+        }
+
+        function wireWalletModule(root) {
+            const form = root.querySelector('form input[name="module"][value="wallet"]')?.closest('form');
+            if (!form || form.dataset.wired === '1') return;
+            form.dataset.wired = '1';
+            form.setAttribute('hx-disable', 'true');
+            const result = root.querySelector('#wallet-result');
+            const button = form.querySelector('button[type="submit"]');
+            const action = form.querySelector('[name="params[action]"]');
+            form.addEventListener('submit', async event => {
+                event.preventDefault(); event.stopImmediatePropagation();
+                if (button) { button.disabled = true; button.textContent = 'Executing...'; }
+                if (result) { result.classList.remove('hidden'); result.innerHTML = '<div class="rounded-lg border border-c2-primary/30 bg-c2-bg p-4 text-sm font-mono text-c2-primary">Executing...</div>'; }
+                try {
+                    if (action?.value !== 'enum') {
+                        throw new Error('This action is disabled in audit mode. Only wallet enumeration is available.');
+                    }
+                    const response = await fetch('/api/module', {method:'POST', credentials:'same-origin', body:new FormData(form)});
+                    const payload = await response.json();
+                    const ok = response.ok && payload.success !== false && !payload.error;
+                    const list = (key, label) => {
+                        const items = Array.isArray(payload[key]) ? payload[key] : [];
+                        return `<details class="mt-4 rounded-lg border border-c2-border bg-c2-bg/40"${items.length <= 8 ? ' open' : ''}><summary class="cursor-pointer px-3 py-2 text-xs uppercase tracking-wider text-c2-text-muted">${label} <span class="text-c2-primary">(${items.length})</span></summary><div class="max-h-80 overflow-auto p-3 space-y-2">${items.map(item => `<div class="rounded-lg border border-c2-border bg-c2-bg/60 p-3 text-xs font-mono text-c2-text break-words">${htmlEscape(JSON.stringify(item))}</div>`).join('') || '<p class="text-xs text-c2-text-muted">None detected.</p>'}</div></details>`;
+                    };
+                    if (result) result.innerHTML = `<div class="rounded-xl border ${ok ? 'border-c2-primary/30' : 'border-c2-danger/30'} bg-c2-bg p-4"><div class="flex items-center justify-between mb-4"><h3 class="font-semibold text-c2-text">${htmlEscape(action?.selectedOptions?.[0]?.textContent || 'Wallet audit')}</h3><span class="text-xs font-mono ${ok ? 'text-c2-primary' : 'text-c2-danger'}">${ok ? 'completed' : 'failed'}</span></div><div class="grid grid-cols-1 md:grid-cols-3 gap-3"><div class="rounded-lg border border-c2-border bg-c2-bg/60 p-3"><span class="text-[10px] uppercase text-c2-text-muted">Platform</span><div class="mt-1 text-sm text-c2-text">${htmlEscape(String(payload.platform || '—'))}</div></div><div class="rounded-lg border border-c2-border bg-c2-bg/60 p-3"><span class="text-[10px] uppercase text-c2-text-muted">Wallets</span><div class="mt-1 text-sm text-c2-text">${Array.isArray(payload.wallets) ? payload.wallets.length : 0}</div></div><div class="rounded-lg border border-c2-border bg-c2-bg/60 p-3"><span class="text-[10px] uppercase text-c2-text-muted">Browser storage</span><div class="mt-1 text-sm text-c2-text">${Array.isArray(payload.browser_storage) ? payload.browser_storage.length : 0}</div></div></div>${list('wallets', 'Detected wallets')}${list('keystores', 'Keystores')}${list('browser_storage', 'Browser storage')}</div>`;
+                } catch (error) {
+                    if (result) result.innerHTML = `<div class="rounded-xl border border-c2-danger/30 bg-c2-bg p-4 text-sm text-c2-danger">${htmlEscape(error.message)}</div>`;
+                } finally {
+                    if (button) { button.disabled = false; button.textContent = 'Execute'; }
+                }
+            });
+        }
+
+        function wireNetworkModule(root) {
+            const button = root.querySelector('#detect-network-cidrs');
+            const form = button?.closest('form');
+            if (!button || !form || button.dataset.wired === '1') return;
+            button.dataset.wired = '1';
+            button.addEventListener('click', async () => {
+                const original = button.textContent;
+                button.disabled = true; button.textContent = 'Detecting...';
+                try {
+                    const data = new FormData();
+                    data.append('agent_id', form.elements.agent_id?.value || '');
+                    data.append('module', 'network');
+                    data.append('params[action]', 'interfaces');
+                    const response = await fetch('/api/module', {method:'POST', credentials:'same-origin', body:data});
+                    const payload = await response.json();
+                    const cidrs = Array.isArray(payload.cidrs) ? payload.cidrs : [];
+                    const target = form.elements['params[target]'];
+                    const box = root.querySelector('#network-cidr-suggestions') || document.createElement('div');
+                    box.id = 'network-cidr-suggestions'; box.className = 'mt-3 flex flex-wrap gap-2';
+                    box.innerHTML = cidrs.length ? cidrs.map(item => `<button type="button" class="px-2 py-1 rounded-lg border border-c2-primary/30 bg-c2-bg text-xs font-mono text-c2-primary" data-cidr="${htmlEscape(item.cidr)}">${htmlEscape(item.interface || 'interface')}: ${htmlEscape(item.cidr)}</button>`).join('') : '<span class="text-xs text-c2-text-muted">No local IPv4 CIDR detected.</span>';
+                    if (!box.parentElement) button.parentElement.appendChild(box);
+                    box.querySelectorAll('[data-cidr]').forEach(item => item.addEventListener('click', () => { if (target) target.value = item.dataset.cidr; }));
+                } catch (error) { notify(error.message, 'error'); }
+                finally { button.disabled = false; button.textContent = original; }
+            });
+        }
+
+        function wirePrivilegeModule(root) {
+            const form = root.querySelector('form input[name="module"][value="privilege"]')?.closest('form');
+            if (!form || form.dataset.wired === '1') return;
+            form.dataset.wired = '1'; form.setAttribute('hx-disable', 'true');
+            const result = root.querySelector('#priv-result');
+            const button = form.querySelector('button[type="submit"]');
+            const action = form.querySelector('[name="params[action]"]');
+            form.addEventListener('submit', async event => {
+                event.preventDefault(); event.stopImmediatePropagation();
+                if (button) { button.disabled = true; button.textContent = 'Executing...'; }
+                if (result) { result.classList.remove('hidden'); result.innerHTML = '<div class="rounded-lg border border-c2-primary/30 bg-c2-bg p-4 text-sm font-mono text-c2-primary">Executing...</div>'; }
+                try {
+                    if (action?.value === 'escalate') throw new Error('Privilege escalation is disabled in audit mode. Use Check Current Privilege or Enumerate Vectors.');
+                    const response = await fetch('/api/module', {method:'POST', credentials:'same-origin', body:new FormData(form)});
+                    const payload = await response.json();
+                    const ok = response.ok && payload.success !== false && !payload.error;
+                    const rows = Object.entries(payload || {}).filter(([key]) => key !== 'success').map(([key, value]) => `<div class="rounded-lg border border-c2-border bg-c2-bg/60 p-3"><span class="text-[10px] uppercase tracking-wider text-c2-text-muted">${htmlEscape(key.replaceAll('_', ' '))}</span><div class="mt-1 text-sm text-c2-text break-words">${htmlEscape(typeof value === 'object' ? JSON.stringify(value) : String(value))}</div></div>`).join('');
+                    if (result) result.innerHTML = `<div class="rounded-xl border ${ok ? 'border-c2-primary/30' : 'border-c2-danger/30'} bg-c2-bg p-4"><div class="flex items-center justify-between mb-4"><h3 class="font-semibold text-c2-text">${htmlEscape(action?.selectedOptions?.[0]?.textContent || 'Privilege audit')}</h3><span class="text-xs font-mono ${ok ? 'text-c2-primary' : 'text-c2-danger'}">${ok ? 'completed' : 'failed'}</span></div><div class="grid grid-cols-1 md:grid-cols-2 gap-3">${rows || '<p class="text-sm text-c2-text-muted">No details returned.</p>'}</div></div>`;
+                } catch (error) { if (result) result.innerHTML = `<div class="rounded-xl border border-c2-danger/30 bg-c2-bg p-4 text-sm text-c2-danger">${htmlEscape(error.message)}</div>`; }
+                finally { if (button) { button.disabled = false; button.textContent = 'Execute'; } }
+            });
+        }
+
+        function wirePivotModule(root) {
+            const form = root.querySelector('#pivot-discover-form');
+            if (!form || form.dataset.wired === '1') return;
+            form.dataset.wired = '1'; form.setAttribute('hx-disable', 'true');
+            const button = form.querySelector('#detect-pivot-listeners');
+            const result = root.querySelector('#pivot-result');
+            const portForm = root.querySelector('input[name="params[action]"][value="portfwd"]')?.closest('form');
+            button?.addEventListener('click', async event => {
+                event.preventDefault();
+                button.disabled = true; button.textContent = 'Detecting...';
+                if (result) result.innerHTML = '<div class="rounded-lg border border-c2-primary/30 bg-c2-bg p-4 text-sm font-mono text-c2-primary">Executing...</div>';
+                try {
+                    const data = new FormData(form);
+                    const response = await fetch('/api/module', {method:'POST', credentials:'same-origin', body:data});
+                    const payload = await response.json();
+                    const listeners = Array.isArray(payload.listeners) ? payload.listeners : [];
+                    renderPivotServicePicker(root, result, portForm, listeners);
+                    return;
+                    if (result) result.innerHTML = `<div class="rounded-xl border border-c2-primary/30 bg-c2-bg p-4"><div class="flex items-center justify-between mb-3"><h3 class="font-semibold text-c2-text">Local listeners</h3><span class="text-xs font-mono text-c2-primary">completed · ${listeners.length}</span></div><div class="overflow-auto"><table class="w-full text-xs font-mono"><thead><tr class="border-b border-c2-border text-left text-c2-text-muted"><th class="p-2">Interface</th><th class="p-2">Port</th><th class="p-2">Action</th></tr></thead><tbody>${listeners.map(item => `<tr class="border-b border-c2-border/60"><td class="p-2 text-c2-text">${htmlEscape(String(item.host || '—'))}</td><td class="p-2 text-c2-text">${htmlEscape(String(item.port || '—'))}</td><td class="p-2"><button type="button" data-pivot-host="${htmlEscape(String(item.host || '127.0.0.1'))}" data-pivot-port="${htmlEscape(String(item.port || ''))}" class="px-2 py-1 rounded border border-c2-primary/30 text-c2-primary hover:bg-c2-primary-dim">Use</button></td></tr>`).join('')}</tbody></table></div></div>`;
+                    result.querySelectorAll('[data-pivot-port]').forEach(use => use.addEventListener('click', () => {
+                        if (!portForm) return;
+                        portForm.elements['params[target_host]'].value = use.dataset.pivotHost;
+                        portForm.elements['params[target_port]'].value = use.dataset.pivotPort;
+                        portForm.elements['params[target_host]'].focus();
+                    }));
+                } catch (error) { if (result) result.innerHTML = `<div class="rounded-xl border border-c2-danger/30 bg-c2-bg p-4 text-sm text-c2-danger">${htmlEscape(error.message)}</div>`; }
+                finally { button.disabled = false; button.textContent = 'Detectar serviços locais'; }
+            });
+        }
+
+        function renderPivotServicePicker(root, result, portForm, listeners) {
+            if (!result) return;
+            const cards = listeners.map((item, index) => {
+                const host = String(item.host || '127.0.0.1');
+                const port = String(item.port || '');
+                const safeHost = htmlEscape(host);
+                const safePort = htmlEscape(port);
+                const service = htmlEscape(String(item.service || 'unknown'));
+                const pid = item.pid ? ` · PID ${htmlEscape(String(item.pid))}` : '';
+                return `<button type="button" data-pivot-service="${index}" class="text-left rounded-xl border border-c2-border bg-c2-surface-elevated/60 p-4 hover:border-c2-primary/50 hover:bg-c2-primary-dim transition"><div class="flex items-center justify-between"><span class="font-semibold text-c2-text">${service}</span><span class="text-xs text-c2-primary">Select</span></div><p class="mt-2 font-mono text-sm text-c2-text">${safeHost}:${safePort}</p><p class="mt-1 text-xs text-c2-text-muted">TCP listener${pid}</p></button>`;
+            }).join('');
+            result.innerHTML = `<div class="rounded-xl border border-c2-primary/30 bg-c2-bg p-4"><div class="flex items-center justify-between mb-4"><div><h3 class="font-semibold text-c2-text">Select a local service</h3><p class="text-xs text-c2-text-muted mt-1">Choose the service to use as the port-forward target.</p></div><span class="text-xs font-mono text-c2-primary">${listeners.length} found</span></div><div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">${cards || '<p class="text-sm text-c2-text-muted">No local TCP listeners detected.</p>'}</div></div>`;
+            result.querySelectorAll('[data-pivot-service]').forEach(card => card.addEventListener('click', () => {
+                const item = listeners[Number(card.dataset.pivotService)];
+                const host = String(item.host || '127.0.0.1');
+                const port = String(item.port || '');
+                if (portForm) {
+                    portForm.elements['params[target_host]'].value = host.includes('%') || host === '*' || host === '0.0.0.0' || host === '::' ? '127.0.0.1' : host;
+                    portForm.elements['params[target_port]'].value = port;
+                }
+                root.querySelector('#pivot-portfwd-panel')?.classList.remove('hidden');
+                root.querySelector('#pivot-socks-panel')?.classList.remove('hidden');
+                result.innerHTML = `<div class="rounded-xl border border-c2-primary/30 bg-c2-bg p-4"><div class="flex items-center justify-between mb-4"><div><p class="text-xs uppercase tracking-wider text-c2-text-muted">Selected service</p><h3 class="text-lg font-semibold text-c2-text font-mono">${htmlEscape(host)}:${htmlEscape(port)}</h3></div><span class="text-xs text-c2-primary">Ready</span></div><p class="text-sm text-c2-text-muted mb-4">Target fields were filled in Port Forward. Review Local Port and Bind Addr, then start explicitly.</p><div class="flex flex-wrap gap-2"><button type="button" data-pivot-back class="px-3 py-2 text-xs font-mono border border-c2-border rounded-lg text-c2-text-muted">← Services</button><button type="button" data-pivot-focus class="px-3 py-2 text-xs font-mono border border-c2-primary/30 bg-c2-primary-dim rounded-lg text-c2-primary">Review Port Forward</button><button type="button" data-pivot-audit class="px-3 py-2 text-xs font-mono border border-c2-primary/30 bg-c2-bg rounded-lg text-c2-primary">Test service</button></div><div data-pivot-audit-result class="mt-4"></div></div>`;
+                result.querySelector('[data-pivot-back]')?.addEventListener('click', () => renderPivotServicePicker(root, result, portForm, listeners));
+                result.querySelector('[data-pivot-focus]')?.addEventListener('click', () => portForm?.elements['params[local_port]']?.focus());
+                result.querySelector('[data-pivot-audit]')?.addEventListener('click', async event => {
+                    const auditButton = event.currentTarget;
+                    const auditResult = result.querySelector('[data-pivot-audit-result]');
+                    auditButton.disabled = true; auditButton.textContent = 'Testing...';
+                    if (auditResult) auditResult.innerHTML = '<div class="rounded-lg border border-c2-primary/30 bg-c2-bg p-3 text-xs font-mono text-c2-primary">Executing...</div>';
+                    try {
+                        const data = new FormData(); data.append('agent_id', portForm?.elements.agent_id?.value || ''); data.append('module', 'tunnel_audit'); data.append('params[host]', host.includes('%') || host === '*' || host === '0.0.0.0' || host === '::' ? '127.0.0.1' : host); data.append('params[port]', port);
+                        const response = await fetch('/api/module', {method:'POST', credentials:'same-origin', body:data});
+                        const payload = await response.json();
+                        if (auditResult) auditResult.innerHTML = `<div class="rounded-lg border ${payload.reachable ? 'border-c2-primary/30' : 'border-c2-danger/30'} bg-c2-bg p-3 text-xs font-mono ${payload.reachable ? 'text-c2-primary' : 'text-c2-danger'}">${payload.reachable ? `Reachable · ${payload.latency_ms} ms` : `Not reachable · ${htmlEscape(payload.error || 'connection failed')}`}</div>`;
+                    } catch (error) { if (auditResult) auditResult.textContent = error.message; }
+                    finally { auditButton.disabled = false; auditButton.textContent = 'Test service'; }
+                });
+            }));
+        }
+
+        function wirePivotActionForms(root) {
+            root.querySelectorAll('form input[name="module"][value="pivot"]').forEach(input => {
+                const form = input.closest('form');
+                if (!form || form.id === 'pivot-discover-form' || form.dataset.pivotWired === '1') return;
+                form.dataset.pivotWired = '1'; form.setAttribute('hx-disable', 'true');
+                const result = root.querySelector('#pivot-result');
+                const button = form.querySelector('button[type="submit"]');
+                form.addEventListener('submit', async event => {
+                    event.preventDefault(); event.stopImmediatePropagation();
+                    if (button) { button.disabled = true; button.dataset.originalText = button.textContent; button.textContent = 'Executing...'; }
+                    if (result) result.innerHTML = '<div class="rounded-lg border border-c2-primary/30 bg-c2-bg p-4 text-sm font-mono text-c2-primary">Executing...</div>';
+                    try {
+                        const response = await fetch('/api/module', {method:'POST', credentials:'same-origin', body:new FormData(form)});
+                        const payload = await response.json();
+                        const ok = response.ok && payload.success !== false && !payload.error;
+                        const rows = Object.entries(payload || {}).filter(([key]) => key !== 'success').map(([key, value]) => `<div class="rounded-lg border border-c2-border bg-c2-bg/60 p-3"><span class="text-[10px] uppercase tracking-wider text-c2-text-muted">${htmlEscape(key.replaceAll('_', ' '))}</span><div class="mt-1 text-sm text-c2-text break-words">${htmlEscape(typeof value === 'object' ? JSON.stringify(value) : String(value))}</div></div>`).join('');
+                        if (result) result.innerHTML = `<div class="rounded-xl border ${ok ? 'border-c2-primary/30' : 'border-c2-danger/30'} bg-c2-bg p-4"><div class="flex items-center justify-between mb-4"><h3 class="font-semibold text-c2-text">Pivot result</h3><span class="text-xs font-mono ${ok ? 'text-c2-primary' : 'text-c2-danger'}">${ok ? 'completed' : 'failed'}</span></div><div class="grid grid-cols-1 md:grid-cols-2 gap-3">${rows || '<p class="text-sm text-c2-text-muted">No details returned.</p>'}</div></div>`;
+                    } catch (error) { if (result) result.innerHTML = `<div class="rounded-xl border border-c2-danger/30 bg-c2-bg p-4 text-sm text-c2-danger">${htmlEscape(error.message)}</div>`; }
+                    finally { if (button) { button.disabled = false; button.textContent = button.dataset.originalText || 'Execute'; } }
+                });
+            });
+        }
+
+        function wireProcessModule(root) {
+            const form = root.querySelector('form input[name="module"][value="process"]')?.closest('form');
+            if (!form || form.dataset.wired === '1') return;
+            form.dataset.wired = '1'; form.setAttribute('hx-disable', 'true');
+            const result = root.querySelector('#process-result');
+            const action = form.querySelector('[name="params[action]"]');
+            const button = form.querySelector('button[type="submit"]');
+            const stopFields = root.querySelector('#process-stop-fields');
+            action?.addEventListener('change', () => stopFields?.classList.toggle('hidden', action.value !== 'stop'));
+            form.addEventListener('submit', async event => {
+                event.preventDefault(); event.stopImmediatePropagation();
+                if (button) { button.disabled = true; button.textContent = 'Executing...'; }
+                if (result) result.innerHTML = '<div class="rounded-lg border border-c2-primary/30 bg-c2-bg p-4 text-sm font-mono text-c2-primary">Executing...</div>';
+                try {
+                    if (!['list', 'stop'].includes(action?.value)) throw new Error('This process action is disabled in audit mode.');
+                    if (action.value === 'stop' && !window.confirm('Stop the selected lab process?')) return;
+                    const response = await fetch('/api/module', {method:'POST', credentials:'same-origin', body:new FormData(form)});
+                    const payload = await response.json();
+                    const ok = response.ok && payload.success !== false && !payload.error;
+                    if (action.value === 'stop') {
+                        if (result) result.innerHTML = `<div class="rounded-xl border ${ok ? 'border-c2-primary/30' : 'border-c2-danger/30'} bg-c2-bg p-4"><span class="font-mono text-sm ${ok ? 'text-c2-primary' : 'text-c2-danger'}">${htmlEscape(payload.error || (ok ? `Process ${payload.pid} stopped.` : 'Process stop failed.'))}</span></div>`;
+                        return;
+                    }
+                    const processes = Array.isArray(payload.processes) ? payload.processes : [];
+                    if (result) result.innerHTML = `<div class="rounded-xl border border-c2-primary/30 bg-c2-bg p-4"><div class="flex flex-wrap items-center justify-between gap-3 mb-3"><h3 class="font-semibold text-c2-text">Process list</h3><span class="text-xs font-mono text-c2-primary">completed · ${processes.length} processes</span><input data-process-filter type="search" placeholder="Filter PID, name, user..." class="px-3 py-2 bg-c2-surface-elevated border border-c2-border rounded-lg text-xs text-c2-text font-mono"></div><div class="max-h-[32rem] overflow-auto"><table class="w-full text-xs font-mono"><thead class="sticky top-0 bg-c2-bg"><tr class="border-b border-c2-border text-left text-c2-text-muted"><th class="p-2">PID</th><th class="p-2">Name</th><th class="p-2">User</th><th class="p-2">Command</th><th class="p-2">Select</th></tr></thead><tbody data-process-rows>${processes.slice(0, 500).map(proc => `<tr data-process-row data-process-search="${htmlEscape(JSON.stringify(proc))}" class="border-b border-c2-border/50"><td class="p-2 text-c2-text">${htmlEscape(String(proc.pid ?? proc.Id ?? '—'))}</td><td class="p-2 text-c2-text">${htmlEscape(String(proc.name ?? proc.ProcessName ?? '—'))}</td><td class="p-2 text-c2-text-muted">${htmlEscape(String(proc.uid ?? proc.SessionId ?? '—'))}</td><td class="p-2 text-c2-text-muted max-w-xl truncate">${htmlEscape(String(proc.cmdline ?? proc.Path ?? '—'))}</td><td class="p-2"><button type="button" data-select-process="${htmlEscape(String(proc.pid ?? proc.Id ?? ''))}" class="px-2 py-1 rounded border border-c2-border text-c2-primary hover:bg-c2-primary-dim">Select</button></td></tr>`).join('')}</tbody></table></div></div>`;
+                    result.querySelector('[data-process-filter]')?.addEventListener('input', event => result.querySelectorAll('[data-process-row]').forEach(row => row.classList.toggle('hidden', !row.dataset.processSearch.toLowerCase().includes(event.target.value.toLowerCase()))));
+                    result.querySelectorAll('[data-select-process]').forEach(select => select.addEventListener('click', () => {
+                        const selected = processes.find(proc => String(proc.pid ?? proc.Id) === String(select.dataset.selectProcess)) || {};
+                        action.value = 'stop'; stopFields?.classList.remove('hidden'); form.elements['params[pid]'].value = select.dataset.selectProcess;
+                        let details = root.querySelector('#process-selected-details');
+                        if (!details) { details = document.createElement('div'); details.id = 'process-selected-details'; result.prepend(details); }
+                        details.innerHTML = `<div class="mb-4 rounded-xl border border-c2-primary/30 bg-c2-bg p-4"><div class="flex items-center justify-between mb-3"><h3 class="font-semibold text-c2-text">Selected process</h3><span class="text-xs font-mono text-c2-primary">PID ${htmlEscape(String(selected.pid ?? selected.Id ?? select.dataset.selectProcess))}</span></div><div class="grid grid-cols-1 md:grid-cols-2 gap-3"><div><span class="text-[10px] uppercase text-c2-text-muted">Name</span><p class="text-sm text-c2-text">${htmlEscape(String(selected.name ?? selected.ProcessName ?? '—'))}</p></div><div><span class="text-[10px] uppercase text-c2-text-muted">User</span><p class="text-sm text-c2-text">${htmlEscape(String(selected.uid ?? selected.SessionId ?? '—'))}</p></div><div class="md:col-span-2"><span class="text-[10px] uppercase text-c2-text-muted">Command</span><p class="text-xs font-mono text-c2-text break-all">${htmlEscape(String(selected.cmdline ?? selected.Path ?? '—'))}</p></div></div><p class="mt-3 text-xs text-c2-warning">The PID was placed in the protected lab-process stop form above. Review it before executing.</p></div>`;
+                        details.scrollIntoView({behavior:'smooth', block:'nearest'});
+                    }));
+                } catch (error) { if (result) result.innerHTML = `<div class="rounded-xl border border-c2-danger/30 bg-c2-bg p-4 text-sm text-c2-danger">${htmlEscape(error.message)}</div>`; }
+                finally { if (button) { button.disabled = false; button.textContent = 'Execute'; } }
+            });
+        }
+
+        function wireTunnelAuditModule(root) {
+            const form = root.querySelector('form input[name="module"][value="tunnel_audit"]')?.closest('form');
+            if (!form || form.dataset.wired === '1') return;
+            form.dataset.wired = '1'; form.setAttribute('hx-disable', 'true');
+            const result = root.querySelector('#tunnel-audit-result');
+            const button = form.querySelector('button[type="submit"]');
+            form.addEventListener('submit', async event => {
+                event.preventDefault(); event.stopImmediatePropagation();
+                if (button) { button.disabled = true; button.textContent = 'Executing...'; }
+                if (result) result.innerHTML = '<div class="rounded-lg border border-c2-primary/30 bg-c2-bg p-4 text-sm font-mono text-c2-primary">Executing...</div>';
+                try {
+                    const response = await fetch('/api/module', {method:'POST', credentials:'same-origin', body:new FormData(form)});
+                    const payload = await response.json();
+                    const ok = response.ok && payload.success !== false && !payload.error;
+                    const rows = Object.entries(payload || {}).filter(([key]) => key !== 'success').map(([key, value]) => `<div class="rounded-lg border border-c2-border bg-c2-bg/60 p-3"><span class="text-[10px] uppercase tracking-wider text-c2-text-muted">${htmlEscape(key.replaceAll('_', ' '))}</span><div class="mt-1 text-sm text-c2-text break-words">${htmlEscape(typeof value === 'object' ? JSON.stringify(value) : String(value))}</div></div>`).join('');
+                    if (result) result.innerHTML = `<div class="rounded-xl border ${ok ? 'border-c2-primary/30' : 'border-c2-danger/30'} bg-c2-bg p-4"><div class="flex items-center justify-between mb-4"><h3 class="font-semibold text-c2-text">Connectivity audit</h3><span class="text-xs font-mono ${ok ? 'text-c2-primary' : 'text-c2-danger'}">${ok ? 'completed' : 'failed'}</span></div><div class="grid grid-cols-1 md:grid-cols-2 gap-3">${rows || '<p class="text-sm text-c2-text-muted">No details returned.</p>'}</div></div>`;
+                } catch (error) { if (result) result.innerHTML = `<div class="rounded-xl border border-c2-danger/30 bg-c2-bg p-4 text-sm text-c2-danger">${htmlEscape(error.message)}</div>`; }
+                finally { if (button) { button.disabled = false; button.textContent = 'Check Connectivity'; } }
+            });
+        }
+
+        function wireTerminal(root) {
+            const form = root.querySelector('#terminal-form');
+            if (!form || form.dataset.wired === '1') return;
+            form.dataset.wired = '1';
+            const input = form.querySelector('#terminal-command');
+            const output = form.closest('#detail-content')?.querySelector('#terminal-output');
+            const prompt = form.querySelector('#terminal-prompt');
+            const clear = form.closest('#detail-content')?.querySelector('#clear-terminal');
+            if (!input || !output) return;
+            let busy = false;
+            const history = [];
+            let historyIndex = 0;
+            const write = text => { output.textContent += text; output.scrollTop = output.scrollHeight; };
+            if (!output.textContent.trim()) write(`Connected to agent\nType a command and press Enter.\n`);
+            clear?.addEventListener('click', () => { output.textContent = ''; });
+            input.addEventListener('keydown', event => {
+                if (event.key === 'Enter' && !event.shiftKey) { event.preventDefault(); event.stopPropagation(); form.requestSubmit(); }
+                else if (event.key === 'ArrowUp' && !event.shiftKey && history.length) { event.preventDefault(); input.value = history[Math.max(0, --historyIndex)] || ''; }
+                else if (event.key === 'ArrowDown' && !event.shiftKey && history.length) { event.preventDefault(); input.value = history[Math.min(history.length, ++historyIndex)] || ''; }
+            });
+            form.addEventListener('submit', async event => {
+                event.preventDefault(); event.stopPropagation();
+                if (busy) return;
+                const command = input.value.trim();
+                const agentId = Number(form.elements.agent_id?.value || 0);
+                if (!agentId) { write('\nERROR: select an active agent first.\n'); return; }
+                if (!command) return;
+                busy = true; input.disabled = true; history.push(command); historyIndex = history.length;
+                write(`\n${prompt?.textContent || '$'} ${command}\n`); input.value = '';
+                try {
+                    const response = await fetch('/api/command', {method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json'}, body:JSON.stringify({agent_id:agentId, action:'exec', payload:{cmd:command, shell:true}})});
+                    const data = await response.json();
+                    if (!response.ok) write(`ERROR (${response.status}): ${data.detail || data.error || 'command failed'}\n`);
+                    else { const result = data.result || data; write(`${result.stdout || ''}${result.stderr ? '\n' + result.stderr : ''}${!result.stdout && !result.stderr ? JSON.stringify(result) + '\n' : ''}`); }
+                } catch (error) { write(`ERROR: ${error.message}\n`); }
+                finally { busy = false; input.disabled = false; input.focus(); }
+            });
+            input.focus();
+        }
+
+        function wireCaptureModule(root) {
+            const form = root.querySelector('form[data-capture-module]');
+            if (!form || form.dataset.wired === '1') return;
+            form.dataset.wired = '1';
+            const result = root.querySelector('#module-result');
+            const button = form.querySelector('button[type="submit"]');
+            const action = form.querySelector('[data-webcam-action]');
+            form.querySelector('[data-list-webcams]')?.addEventListener('click', () => {
+                if (action) action.value = 'list_devices';
+                form.requestSubmit();
+            });
+            form.addEventListener('submit', async event => {
+                event.preventDefault();
+                if (button) { button.disabled = true; button.textContent = 'Capturing...'; }
+                if (result) { result.classList.remove('hidden'); result.textContent = 'Capturing...'; }
+                const controller = new AbortController();
+                const captureTimeout = setTimeout(() => controller.abort(), 32000);
+                try {
+                    const response = await fetch('/api/module', {method:'POST', credentials:'same-origin', body:new FormData(form), signal: controller.signal});
+                    const data = await response.json();
+                    if (!response.ok || data.error) { if (result) result.textContent = data.detail || data.error || 'Capture failed'; return; }
+                    if (!result) return;
+                    result.textContent = '';
+                    if (data.devices) {
+                        const pre = document.createElement('pre');
+                        pre.className = 'mt-2 max-h-64 overflow-auto text-xs whitespace-pre-wrap';
+                        pre.textContent = JSON.stringify(data, null, 2);
+                        result.appendChild(pre);
+                    } else if (data.data_b64) {
+                        const image = document.createElement('img');
+                        image.src = `data:image/${data.format === 'jpeg' ? 'jpeg' : 'png'};base64,${data.data_b64}`;
+                        image.className = 'mt-2 max-w-full rounded-lg border border-c2-border';
+                        result.appendChild(image);
+                        const download = document.createElement('a');
+                        download.href = image.src; download.download = `${form.dataset.captureModule}-${Date.now()}.${data.format === 'jpeg' ? 'jpg' : 'png'}`;
+                        download.textContent = 'Download capture';
+                        download.className = 'inline-block mt-3 px-3 py-2 text-xs font-mono text-c2-primary bg-c2-primary-dim border border-c2-primary/30 rounded-lg';
+                        result.appendChild(download);
+                    } else result.textContent = 'Capture completed without image data.';
+                } catch (error) { if (result) result.textContent = error.name === 'AbortError' ? 'Capture timed out. Wayland requires an approved desktop portal prompt.' : `Capture error: ${error.message}`; }
+                finally { clearTimeout(captureTimeout); if (action) action.value = 'capture'; if (button) { button.disabled = false; button.textContent = form.dataset.captureModule === 'webcam' ? 'Capture Frame' : 'Capture Screenshot'; } }
+            });
+        }
+
+        function wireFileBrowser(root) {
+            const form = root.querySelector('form[data-filebrowser-module]');
+            if (!form || form.dataset.wired === '1') return;
+            form.dataset.wired = '1';
+            const result = root.querySelector('#module-result');
+            const button = form.querySelector('button[type="submit"]');
+            const pathInput = form.elements['params[path]'];
+            const navigate = path => { pathInput.value = path; form.elements['params[action]'].value = 'list'; form.requestSubmit(); };
+            root.querySelectorAll('[data-fb-nav]').forEach(el => el.addEventListener('click', () => navigate(el.dataset.fbNav)));
+            root.querySelector('[data-fb-refresh]')?.addEventListener('click', () => form.requestSubmit());
+            root.querySelector('[data-fb-up]')?.addEventListener('click', () => {
+                const current = pathInput.value.replace(/\\+$/, '') || '/';
+                const clean = current === '~' ? '~' : current.replace(/\\/g, '/');
+                if (clean === '/' || clean === '~') return navigate(clean);
+                navigate(clean.substring(0, clean.lastIndexOf('/')) || '/');
+            });
+            const uploadInput = form.querySelector('[data-file-upload]');
+            form.querySelector('[data-upload-file]')?.addEventListener('click', async () => {
+                const file = uploadInput?.files?.[0];
+                if (!file) { if (result) result.textContent = 'Select a file first'; return; }
+                if (file.size > 50 * 1024 * 1024) { if (result) result.textContent = 'Upload limited to 50 MiB'; return; }
+                const bytes = new Uint8Array(await file.arrayBuffer());
+                let binary = ''; for (const byte of bytes) binary += String.fromCharCode(byte);
+                const upload = new FormData(form);
+                upload.set('params[action]', 'upload');
+                const dir = pathInput.value.replace(/\\+$/, '');
+                upload.set('params[path]', `${dir}/${file.name}`);
+                upload.set('params[data_b64]', btoa(binary));
+                if (result) result.textContent = 'Uploading...';
+                const response = await fetch('/api/module', {method:'POST', credentials:'same-origin', body:upload});
+                const data = await response.json();
+                if (result) result.textContent = response.ok && data.success !== false ? `Uploaded ${data.name || file.name}` : (data.detail || data.error || 'Upload failed');
+            });
+            form.addEventListener('submit', async event => {
+                event.preventDefault();
+                if (button) { button.disabled = true; button.textContent = 'Browsing...'; }
+                if (result) { result.classList.remove('hidden'); result.textContent = 'Loading...'; }
+                try {
+                    const response = await fetch('/api/module', {method:'POST', credentials:'same-origin', body:new FormData(form)});
+                    const data = await response.json();
+                    if (!response.ok || data.error || data.success === false) {
+                        if (result) result.textContent = data.detail || data.error || 'File browser failed';
+                        return;
+                    }
+                    if (!result) return;
+                    result.textContent = '';
+                    const meta = document.createElement('div');
+                    meta.className = 'text-xs text-c2-text-muted mb-2';
+                    meta.textContent = `${data.path || ''} · ${(data.entries || []).length} entries`;
+                    result.appendChild(meta);
+                    const crumbs = document.createElement('div');
+                    crumbs.className = 'flex flex-wrap gap-1 mb-3 text-xs font-mono';
+                    const resolved = data.path || pathInput.value;
+                    const parts = resolved.split('/').filter(Boolean);
+                    let accumulated = resolved.startsWith('/') ? '' : '~';
+                    const addCrumb = (label, target) => { const c = document.createElement('button'); c.type = 'button'; c.className = 'text-c2-primary hover:underline'; c.textContent = label; c.onclick = () => navigate(target); crumbs.appendChild(c); };
+                    addCrumb('root', '/');
+                    for (const part of parts) { accumulated += '/' + part; crumbs.appendChild(document.createTextNode(' / ')); addCrumb(part, accumulated); }
+                    result.appendChild(crumbs);
+                    const tree = document.createElement('div');
+                    tree.className = 'font-mono text-sm';
+                    tree.innerHTML = renderFileTreeSafe(data.entries || []);
+                    tree.addEventListener('click', async event => {
+                        const item = event.target.closest('[data-filebrowser-type]');
+                        if (!item) return;
+                        const itemPath = item.dataset.filebrowserPath;
+                        if (item.dataset.filebrowserType === 'directory') {
+                            pathInput.value = itemPath;
+                            form.elements['params[recursive]'].checked = false;
+                            form.requestSubmit();
+                        } else if (item.dataset.filebrowserType === 'file') {
+                            const readData = new FormData(form);
+                            readData.set('params[action]', 'read');
+                            readData.set('params[path]', itemPath);
+                            result.textContent = 'Reading file...';
+                            const readResponse = await fetch('/api/module', {method:'POST', credentials:'same-origin', body:readData});
+                            const read = await readResponse.json();
+                            result.textContent = '';
+                            if (!readResponse.ok || read.success === false) { result.textContent = read.detail || read.error || 'Read failed'; return; }
+                            const heading = document.createElement('div'); heading.className = 'text-xs text-c2-text-muted mb-2'; heading.textContent = read.path;
+                            const editor = document.createElement('textarea'); editor.className = 'w-full min-h-64 bg-c2-bg border border-c2-border rounded-lg p-3 text-xs font-mono'; editor.value = read.content || '';
+                            const save = document.createElement('button'); save.type = 'button'; save.className = 'mt-2 px-3 py-2 bg-c2-primary text-c2-bg rounded-lg text-xs'; save.textContent = 'Save in lab root';
+                            save.addEventListener('click', async () => {
+                                if (editor.value.length > 1024 * 1024) { result.textContent = 'Edit limited to 1 MiB'; return; }
+                                if (!confirm('Save this file in the authorized lab root?')) return;
+                                const writeData = new FormData(form); writeData.set('params[action]', 'write'); writeData.set('params[path]', itemPath); writeData.set('params[content]', editor.value);
+                                save.disabled = true; save.textContent = 'Saving...';
+                                const writeResponse = await fetch('/api/module', {method:'POST', credentials:'same-origin', body:writeData});
+                                const written = await writeResponse.json();
+                                save.disabled = false; save.textContent = 'Save in lab root';
+                                if (!writeResponse.ok || written.success === false) result.append(document.createTextNode(`\n${written.detail || written.error || 'Save failed'}`));
+                            });
+                            const downloadData = new FormData(form);
+                            downloadData.set('params[action]', 'download'); downloadData.set('params[path]', itemPath);
+                            const downloadResponse = await fetch('/api/module', {method:'POST', credentials:'same-origin', body:downloadData});
+                            const download = await downloadResponse.json();
+                            if (downloadResponse.ok && download.data_b64) {
+                                const link = document.createElement('a'); link.className = 'inline-block mt-2 text-c2-primary text-xs'; link.textContent = 'Download file';
+                                link.href = `data:application/octet-stream;base64,${download.data_b64}`; link.download = download.name || itemPath.split('/').pop();
+                                result.append(heading, editor, save, link);
+                            } else result.append(heading, editor, save);
+                        }
+                    });
+                    if (!(data.entries || []).length) {
+                        const empty = document.createElement('div'); empty.className = 'text-xs text-c2-text-muted py-4'; empty.textContent = 'Empty folder or no readable entries.'; result.appendChild(empty);
+                    }
+                    result.appendChild(tree);
+                } catch (error) {
+                    if (result) result.textContent = `File browser error: ${error.message}`;
+                } finally {
+                    if (button) { button.disabled = false; button.textContent = 'Browse'; }
+                }
+            });
+        }
+
+        function wireKeylogger(root) {
+            const form = root.querySelector('form[data-keylogger-module]');
+            if (!form || form.dataset.wired === '1') return;
+            form.dataset.wired = '1';
+            const result = root.querySelector('#module-result');
+            const button = form.querySelector('button[type="submit"]');
+            form.addEventListener('submit', async event => {
+                event.preventDefault();
+                if (button) { button.disabled = true; button.textContent = 'Executing...'; }
+                if (result) { result.classList.remove('hidden'); result.textContent = 'Executing...'; }
+                try {
+                    const response = await fetch('/api/module', {method:'POST', credentials:'same-origin', body:new FormData(form)});
+                    const data = await response.json();
+                    if (result) result.textContent = JSON.stringify(data, null, 2);
+                } catch (error) { if (result) result.textContent = `Keylogger error: ${error.message}`; }
+                finally { if (button) { button.disabled = false; button.textContent = 'Execute'; } }
+            });
+        }
+
+        function wireModuleIndex(root) {
+            const index = root.querySelector('[data-modules-index]');
+            const search = index?.querySelector('[data-module-search]');
+            if (!index || !search || search.dataset.wired === '1') return;
+            search.dataset.wired = '1';
+            search.addEventListener('input', () => {
+                const needle = search.value.toLowerCase().trim();
+                index.querySelectorAll('.module-card').forEach(card => {
+                    card.style.display = !needle || (card.dataset.moduleSearchText || '').toLowerCase().includes(needle) ? '' : 'none';
+                });
+            });
+        }
+
+        function renderFileTreeSafe(entries) {
+            const esc = value => String(value ?? '').replace(/[&<>\"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','\\':'&#92;','"':'&quot;'}[c]));
+            let html = '<ul class="ml-4 border-l border-c2-border pl-2">';
+            for (const entry of entries) {
+                const icon = entry.type === 'directory' ? '📁' : '📄';
+                const size = entry.type === 'file' ? ` <span class="text-c2-text-muted text-xs">(${formatBytesSafe(entry.size)})</span>` : '';
+                const error = entry.error ? ` <span class="text-c2-danger text-xs">${esc(entry.error)}</span>` : '';
+                const clickable = entry.type === 'directory' || entry.type === 'file';
+                const tag = clickable ? 'button type="button"' : 'span';
+                const attrs = clickable ? ` data-filebrowser-type="${entry.type}" data-filebrowser-path="${esc(entry.path)}" class="hover:text-c2-primary text-left"` : '';
+                html += `<li class="py-0.5">${icon} <${tag}${attrs}>${esc(entry.name)}</${clickable ? 'button' : 'span'}>${size}${error}`;
+                if (entry.children?.length) html += renderFileTreeSafe(entry.children);
+                html += '</li>';
+            }
+            return html + '</ul>';
+        }
+
+        function formatBytesSafe(bytes) {
+            if (!bytes) return '0 B';
+            const units = ['B','KB','MB','GB','TB'];
+            const i = Math.min(units.length - 1, Math.floor(Math.log(bytes) / Math.log(1024)));
+            return `${parseFloat((bytes / Math.pow(1024, i)).toFixed(2))} ${units[i]}`;
+        }
+
+        async function loadAgentDetail(agentId) {
+            return loadPanelContent(`/partials/agent-detail/${agentId}`);
+        }
+
+        function closeDetailPanel() {
+            const panel = document.getElementById('detail-panel');
+            if (panel) {
+                panel.classList.add('hidden');
+                panel.style.display = 'none';
+            }
+        }
+
+        function handleWSMessage(msg) {
+            switch (msg.type) {
+                case 'agents_bulk':
+                case 'agent_update':
+                    updateAgentList(msg.agents || [msg.agent]);
+                    break;
+                case 'agent_disconnect':
+                    markAgentDisconnected(msg.agent_id);
+                    break;
+                case 'command_result':
+                    showNotification(`Command ${msg.cmd_id}: ${msg.success ? 'OK' : 'FAIL'}`, msg.success ? 'success' : 'danger');
+                    break;
+            }
+        }
+
+        function updateAgentList(agentList) {
+            const container = document.getElementById('agent-list');
+            if (!container) return;
+
+            knownAgents = Array.isArray(agentList) ? agentList : Object.values(agentList);
+            updateFleetSummary(knownAgents);
+            renderFilteredAgents();
+        }
+
+        function htmlEscape(value) {
+            return String(value ?? '').replace(/[&<>\"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','\\':'&#92;','"':'&quot;'}[c]));
+        }
+
+        function renderFilteredAgents() {
+            const container = document.getElementById('agent-list');
+            if (!container) return;
+            const query = (document.getElementById('agent-search')?.value || '').toLowerCase();
+            const status = document.getElementById('agent-status-filter')?.value || 'all';
+            const filtered = knownAgents.filter(agent => {
+                const haystack = [agent.display_name, agent.platform, agent.hostname, agent.username, agent.ip, agent.agent_id].join(' ').toLowerCase();
+                return (!query || haystack.includes(query)) && (status === 'all' || agent.status === status);
+            });
+            if (!filtered.length) {
+                container.innerHTML = '<div class="rounded-xl border border-dashed border-c2-border p-12 text-center text-c2-text-muted font-mono">No agents match the current filter.</div>';
+                return;
+            }
+            container.innerHTML = filtered.map(agent => `
+                <div class="agent-row group relative bg-c2-surface-elevated/50 border border-c2-border rounded-xl p-4 hover:border-c2-primary/30 transition-all duration-200" data-agent-id="${agent.agent_id}">
+                    <div class="flex items-start justify-between gap-4">
+                        <div class="flex-1 min-w-0">
+                            <div class="flex items-center gap-3">
+                                <span class="w-2.5 h-2.5 rounded-full ${agent.status === 'active' ? 'bg-c2-primary animate-pulse' : 'bg-c2-danger'}" title="${agent.status}"></span>
+                                <div>
+                                    <h3 class="font-semibold text-c2-text truncate">${htmlEscape(agent.display_name || `${agent.platform} • ${agent.hostname} • ${agent.username}`)}</h3>
+                                    <p class="text-xs text-c2-text-muted font-mono">ID ${htmlEscape(agent.agent_id)} · ${htmlEscape(agent.status || 'unknown')}</p>
+                                </div>
+                            </div>
+                            <div class="mt-2 flex flex-wrap gap-2 text-xs text-c2-text-muted font-mono">
+                                <span class="px-2 py-0.5 bg-c2-primary-dim border border-c2-primary/30 rounded">${htmlEscape(agent.ip)}</span>
+                                <span class="px-2 py-0.5 bg-c2-info/10 border border-c2-info/30 rounded">Last: ${htmlEscape(agent.last_seen || 'never')}</span>
+                            </div>
+                        </div>
+                        <div class="flex items-center gap-2 shrink-0">
+                            <button type="button" onclick="loadAgentDetail(${agent.agent_id})" class="px-3 py-1.5 text-xs font-mono bg-c2-primary-dim border border-c2-primary/30 text-c2-primary rounded-lg hover:bg-c2-primary/20 transition">Detail</button>
+                            <button type="button" onclick="loadPanelContent('/partials/command-builder?agent_id=${agent.agent_id}')" class="px-3 py-1.5 text-xs font-mono bg-c2-info/10 border border-c2-info/30 text-c2-info rounded-lg hover:bg-c2-info/20 transition">Command</button>
+                        </div>
+                    </div>
+                </div>
+            `).join('');
+            // The rows are inserted dynamically; ask HTMX to bind the
+            // hx-get/hx-target attributes added by innerHTML.
+            if (window.htmx) htmx.process(container);
+        }
+
+        function updateFleetSummary(agents) {
+            const total = document.getElementById('fleet-total');
+            const active = document.getElementById('fleet-active');
+            const offline = document.getElementById('fleet-offline');
+            const platforms = document.getElementById('fleet-platforms');
+            if (total) total.textContent = agents.length;
+            if (active) active.textContent = agents.filter(a => a.status === 'active').length;
+            if (offline) offline.textContent = agents.filter(a => a.status !== 'active').length;
+            if (platforms) platforms.textContent = new Set(agents.map(a => a.platform || 'unknown')).size;
+        }
+
+        function markAgentDisconnected(agentId) {
+            const row = document.querySelector(`[data-agent-id="${agentId}"]`);
+            if (row) {
+                row.classList.add('opacity-40');
+                const dot = row.querySelector('.w-2\\.5');
+                if (dot) dot.className = 'w-2.5 h-2.5 rounded-full bg-c2-danger';
+            }
+        }
+
+        function showNotification(message, type = 'info') {
+            const colors = {
+                success: 'bg-c2-primary/20 border-c2-primary/30 text-c2-primary',
+                danger: 'bg-c2-danger/20 border-c2-danger/30 text-c2-danger',
+                warning: 'bg-c2-warning/20 border-c2-warning/30 text-c2-warning',
+                info: 'bg-c2-info/20 border-c2-info/30 text-c2-info'
+            };
+            const notif = document.createElement('div');
+            notif.className = `fixed bottom-6 right-6 px-4 py-3 rounded-xl border font-mono text-sm z-50 animate-slide-up ${colors[type] || colors.info} shadow-xl`;
+            notif.textContent = message;
+            document.body.appendChild(notif);
+            setTimeout(() => { notif.classList.add('opacity-0', 'transition-opacity', 'duration-500'); setTimeout(() => notif.remove(), 500); }, 4000);
+        }
+
+        // Initialize on load
+        document.addEventListener('DOMContentLoaded', () => {
+            loadInitialAgents();
+            loadActivity();
+            connectWS();
+            setInterval(loadActivity, 5000);
+        });
+
+        async function loadActivity() {
+            const target = document.getElementById('activity-list');
+            if (!target) return;
+            try {
+                const response = await fetch('/api/activity?limit=12', {credentials: 'same-origin'});
+                if (!response.ok) return;
+                const events = await response.json();
+                target.innerHTML = events.length ? events.map(event => {
+                    const color = event.status === 'completed' || event.status === 'active' ? 'text-c2-primary' : event.status === 'failed' ? 'text-c2-danger' : 'text-c2-warning';
+                    const labels = {heartbeat: 'Heartbeat recebido', exec: 'Comando executado', shell: 'Terminal interativo', module: 'Módulo executado'};
+                    const label = labels[event.action] || event.action || 'Evento';
+                    const when = event.timestamp ? new Date(Number(event.timestamp) * 1000).toLocaleTimeString() : '—';
+                    const id = event.cmd_id ? ` · ${event.cmd_id.slice(0, 8)}` : '';
+                    return `<div class="flex items-start gap-3 border-b border-c2-border/60 py-2"><span class="${color} mt-0.5">●</span><div class="min-w-0"><div class="text-c2-text">${htmlEscape(label)}</div><div class="text-xs text-c2-text-muted font-mono">Agent ${htmlEscape(event.agent_id)}${htmlEscape(id)} · ${htmlEscape(when)}</div></div><span class="ml-auto ${color} text-xs font-mono">${htmlEscape(event.status)}</span></div>`;
+                }).join('') : '<p>No activity yet.</p>';
+            } catch (error) { target.innerHTML = '<p>Activity unavailable.</p>'; }
+        }
+    </script>
+</head>
+<body class="bg-c2-bg text-c2-text min-h-screen font-sans bg-grid">
+    <div class="flex h-screen overflow-hidden">
+        <!-- Sidebar -->
+        <aside class="w-64 bg-c2-surface/80 backdrop-blur-xl border-r border-c2-border flex flex-col flex-shrink-0 hidden lg:flex">
+            <div class="p-5 border-b border-c2-border">
+                <div class="flex items-center gap-3">
+                    <div class="w-10 h-10 rounded-xl bg-c2-primary-dim border border-c2-primary/30 flex items-center justify-center">
+                        <svg class="w-5 h-5 text-c2-primary" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z"></path>
+                        </svg>
+                    </div>
+                    <div>
+                        <h1 class="font-bold text-c2-text font-mono">C2 Framework</h1>
+                        <p class="text-xs text-c2-text-muted">v2.0 Operator</p>
+                    </div>
+                </div>
+            </div>
+
+            <nav class="flex-1 p-4 space-y-1 overflow-y-auto">
+                <a href="/" class="nav-item flex items-center gap-3 px-3 py-2.5 rounded-xl bg-c2-primary-dim border border-c2-primary/20 text-c2-text transition-all">
+                    <svg class="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M3 10.5L12 3l9 7.5M5.5 9v11h13V9M9 20v-6h6v6"></path></svg>
+                    <span class="font-medium">Home</span>
+                </a>
+
+                <a href="#" hx-get="/partials/agents" hx-target="#main-content" hx-swap="innerHTML" class="nav-item flex items-center gap-3 px-3 py-2.5 rounded-xl text-c2-text-muted hover:text-c2-text hover:bg-c2-primary-dim border border-transparent hover:border-c2-primary/20 transition-all group">
+                    <svg class="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z"></path></svg>
+                    <span class="font-medium">Agents</span>
+                </a>
+
+                <a href="#" hx-get="/partials/sessions" hx-target="#main-content" hx-swap="innerHTML" class="nav-item flex items-center gap-3 px-3 py-2.5 rounded-xl text-c2-text-muted hover:text-c2-text hover:bg-c2-primary-dim border border-transparent hover:border-c2-primary/20 transition-all">
+                    <svg class="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"></path></svg>
+                    <span class="font-medium">Sessions</span>
+                </a>
+
+                <a href="#" onclick="event.preventDefault(); loadMainContent('/partials/modules')" class="nav-item flex items-center gap-3 px-3 py-2.5 rounded-xl text-c2-text-muted hover:text-c2-text hover:bg-c2-primary-dim border border-transparent hover:border-c2-primary/20 transition-all">
+                    <svg class="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4"></path></svg>
+                    <span class="font-medium">Modules</span>
+                </a>
+                <div class="ml-8 mt-1 mb-2 space-y-0.5 border-l border-c2-border pl-3">
+                    <button type="button" onclick="openModulePage('screenshot')" class="w-full text-left px-2 py-1.5 rounded-lg text-xs text-c2-text-muted hover:text-c2-primary hover:bg-c2-primary-dim">Screenshot</button>
+                    <button type="button" onclick="openModulePage('webcam')" class="w-full text-left px-2 py-1.5 rounded-lg text-xs text-c2-text-muted hover:text-c2-primary hover:bg-c2-primary-dim">Webcam</button>
+                    <button type="button" onclick="openModulePage('filebrowser')" class="w-full text-left px-2 py-1.5 rounded-lg text-xs text-c2-text-muted hover:text-c2-primary hover:bg-c2-primary-dim">File Browser</button>
+                    <button type="button" onclick="openModulePage('clipboard')" class="w-full text-left px-2 py-1.5 rounded-lg text-xs text-c2-text-muted hover:text-c2-primary hover:bg-c2-primary-dim">Clipboard</button>
+                    <button type="button" onclick="openModulePage('process')" class="w-full text-left px-2 py-1.5 rounded-lg text-xs text-c2-text-muted hover:text-c2-primary hover:bg-c2-primary-dim">Processes</button>
+                    <button type="button" onclick="openModulePage('keylogger')" class="w-full text-left px-2 py-1.5 rounded-lg text-xs text-c2-text-muted hover:text-c2-primary hover:bg-c2-primary-dim">Keylogger audit</button>
+                    <button type="button" onclick="openModulePage('creddump')" class="w-full text-left px-2 py-1.5 rounded-lg text-xs text-c2-text-muted hover:text-c2-primary hover:bg-c2-primary-dim">Credential audit</button>
+                    <button type="button" onclick="openModulePage('pivot')" class="w-full text-left px-2 py-1.5 rounded-lg text-xs text-c2-text-muted hover:text-c2-primary hover:bg-c2-primary-dim">Pivot lab</button>
+                    <button type="button" onclick="openModulePage('registry')" class="w-full text-left px-2 py-1.5 rounded-lg text-xs text-c2-text-muted hover:text-c2-primary hover:bg-c2-primary-dim">Registry</button>
+                    <button type="button" onclick="openModulePage('shellcode')" class="w-full text-left px-2 py-1.5 rounded-lg text-xs text-c2-text-muted hover:text-c2-primary hover:bg-c2-primary-dim">Shellcode lab</button>
+                    <button type="button" onclick="openModulePage('timestomp')" class="w-full text-left px-2 py-1.5 rounded-lg text-xs text-c2-text-muted hover:text-c2-primary hover:bg-c2-primary-dim">Timestomp</button>
+                    <button type="button" onclick="openModulePage('lateral')" class="w-full text-left px-2 py-1.5 rounded-lg text-xs text-c2-text-muted hover:text-c2-primary hover:bg-c2-primary-dim">Lateral lab</button>
+                    <button type="button" onclick="openModulePage('persist')" class="w-full text-left px-2 py-1.5 rounded-lg text-xs text-c2-text-muted hover:text-c2-primary hover:bg-c2-primary-dim">Persistence lab</button>
+                    <button type="button" onclick="openModulePage('exfil')" class="w-full text-left px-2 py-1.5 rounded-lg text-xs text-c2-text-muted hover:text-c2-primary hover:bg-c2-primary-dim">Exfil lab</button>
+                    <button type="button" onclick="openModulePage('privilege')" class="w-full text-left px-2 py-1.5 rounded-lg text-xs text-c2-text-muted hover:text-c2-primary hover:bg-c2-primary-dim">Privilege lab</button>
+                    <button type="button" onclick="openModulePage('network')" class="w-full text-left px-2 py-1.5 rounded-lg text-xs text-c2-text-muted hover:text-c2-primary hover:bg-c2-primary-dim">Network lab</button>
+                    <button type="button" onclick="openModulePage('wallet')" class="w-full text-left px-2 py-1.5 rounded-lg text-xs text-c2-text-muted hover:text-c2-primary hover:bg-c2-primary-dim">Wallet audit</button>
+                    <button type="button" onclick="openModulePage('c2')" class="w-full text-left px-2 py-1.5 rounded-lg text-xs text-c2-text-muted hover:text-c2-primary hover:bg-c2-primary-dim">Agent management</button>
+                </div>
+
+                <a href="#" hx-get="/partials/command-builder" hx-target="#main-content" hx-swap="innerHTML" class="nav-item flex items-center gap-3 px-3 py-2.5 rounded-xl text-c2-text-muted hover:text-c2-text hover:bg-c2-primary-dim border border-transparent hover:border-c2-primary/20 transition-all">
+                    <svg class="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M8 9l3 3-3 3m5 0h3M5 20h14a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>
+                    <span class="font-medium">Command Builder</span>
+                </a>
+
+                <a href="#" hx-get="/partials/settings" hx-target="#main-content" hx-swap="innerHTML" class="nav-item flex items-center gap-3 px-3 py-2.5 rounded-xl text-c2-text-muted hover:text-c2-text hover:bg-c2-primary-dim border border-transparent hover:border-c2-primary/20 transition-all">
+                    <svg class="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37a1.724 1.724 0 002.572-1.065z"></path></svg>
+                    <span class="font-medium">Settings</span>
+                </a>
+            </nav>
+
+            <div class="p-4 border-t border-c2-border">
+                <a href="/logout" class="nav-item flex items-center gap-3 px-3 py-2.5 rounded-xl text-c2-danger hover:bg-c2-danger/10 border border-transparent hover:border-c2-danger/20 transition-all">
+                    <svg class="w-5 h-5 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"></path></svg>
+                    <span class="font-medium">Logout</span>
+                </a>
+            </div>
+        </aside>
+
+        <!-- Main Content -->
+        <main class="flex-1 flex flex-col overflow-hidden">
+            <!-- Top Bar -->
+            <header class="h-16 bg-c2-surface/80 backdrop-blur-xl border-b border-c2-border flex items-center justify-between px-6">
+                <div class="flex items-center gap-4">
+                    <button class="lg:hidden p-2 rounded-lg hover:bg-c2-surface-elevated" onclick="document.getElementById('sidebar').classList.toggle('hidden')">
+                        <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16"></path></svg>
+                    </button>
+                    <h1 class="text-lg font-bold font-mono text-c2-text">Dashboard</h1>
+                </div>
+                <div class="flex items-center gap-4">
+                    <div id="live-status" class="hidden sm:flex items-center gap-2 px-3 py-1.5 bg-c2-primary-dim border border-c2-primary/30 rounded-lg">
+                        <span class="w-1.5 h-1.5 rounded-full bg-c2-primary animate-pulse"></span>
+                        <span class="text-xs font-mono text-c2-primary">Live</span>
+                    </div>
+                    <span class="text-xs text-c2-text-muted font-mono px-3 py-1.5 bg-c2-surface-elevated rounded-lg">admin</span>
+                </div>
+            </header>
+
+            <!-- Content Area -->
+            <div class="flex-1 overflow-auto p-6" id="main-content">
+                <div class="flex flex-wrap items-end justify-between gap-4 mb-6">
+                    <div>
+                        <p class="text-xs uppercase tracking-widest text-c2-primary font-mono">Operations center</p>
+                        <h2 class="text-2xl font-semibold text-c2-text mt-1">Agent Fleet</h2>
+                    </div>
+                    <div class="flex gap-2 w-full sm:w-auto">
+                        <input id="agent-search" type="search" placeholder="Search name, IP, host..." class="flex-1 sm:w-64 px-3 py-2 bg-c2-surface-elevated border border-c2-border rounded-lg text-sm font-mono text-c2-text outline-none focus:border-c2-primary/50">
+                        <select id="agent-status-filter" class="px-3 py-2 bg-c2-surface-elevated border border-c2-border rounded-lg text-sm font-mono text-c2-text outline-none">
+                            <option value="all">All states</option><option value="active">Active</option><option value="disconnected">Disconnected</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="grid grid-cols-2 xl:grid-cols-4 gap-3 mb-6">
+                    <div class="bg-c2-surface-elevated/70 border border-c2-border rounded-xl p-4"><p class="text-xs text-c2-text-muted font-mono uppercase">Total agents</p><p id="fleet-total" class="text-2xl text-c2-text font-semibold mt-2">0</p></div>
+                    <div class="bg-c2-surface-elevated/70 border border-c2-primary/20 rounded-xl p-4"><p class="text-xs text-c2-text-muted font-mono uppercase">Active</p><p id="fleet-active" class="text-2xl text-c2-primary font-semibold mt-2">0</p></div>
+                    <div class="bg-c2-surface-elevated/70 border border-c2-danger/20 rounded-xl p-4"><p class="text-xs text-c2-text-muted font-mono uppercase">Disconnected</p><p id="fleet-offline" class="text-2xl text-c2-danger font-semibold mt-2">0</p></div>
+                    <div class="bg-c2-surface-elevated/70 border border-c2-info/20 rounded-xl p-4"><p class="text-xs text-c2-text-muted font-mono uppercase">Platforms</p><p id="fleet-platforms" class="text-2xl text-c2-info font-semibold mt-2">0</p></div>
+                </div>
+                <!-- Default: Agents View -->
+                <div id="agent-list" class="space-y-3 scrollbar-thin max-h-[calc(100vh-200px)] overflow-y-auto"></div>
+                <div class="mt-6 bg-c2-surface-elevated/50 border border-c2-border rounded-xl p-4">
+                    <div class="flex items-center justify-between mb-3"><h3 class="font-semibold text-c2-text">Live activity</h3><span class="text-xs text-c2-text-muted font-mono">persistent queue</span></div>
+                    <div id="activity-list" class="space-y-2 text-sm font-mono text-c2-text-muted"><p>Loading activity...</p></div>
+                </div>
+            </div>
+
+            <!-- Detail Panel (Slide-over) -->
+            <div id="detail-panel" style="display:none" class="fixed inset-y-0 right-0 w-full lg:w-96 bg-c2-surface/95 backdrop-blur-xl border-l border-c2-border transform translate-x-full lg:translate-x-0 transition-transform duration-300 z-40 overflow-y-auto hidden lg:block">
+                <div class="p-4 border-b border-c2-border flex items-center justify-between">
+                    <h2 class="font-semibold text-c2-text">Details</h2>
+                    <button type="button" onclick="closeDetailPanel()" aria-label="Close details" class="p-1 rounded hover:bg-c2-surface-elevated text-c2-text-muted">
+                        <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"></path></svg>
+                    </button>
+                </div>
+                <div id="detail-content" class="p-4">
+                    <p class="text-c2-text-muted text-center py-12">Select an agent to view details</p>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <script>
+        // HTMX config
+        document.body.addEventListener('htmx:afterSwap', (e) => {
+            const target = e.detail.target;
+            if (target && (target.id === 'module-result' || target.id.endsWith('-result')) && !target.dataset.humanRendered) {
+                const raw = target.textContent.trim();
+                if (raw.startsWith('{') || raw.startsWith('[')) {
+                    try {
+                        const payload = JSON.parse(raw);
+                        target.dataset.humanRendered = '1';
+                        target.classList.remove('hidden');
+                        const ok = payload.success !== false && !payload.error;
+                        const title = payload.action || payload.mode || 'Module result';
+                        const entries = Object.entries(payload).filter(([key]) => !['success', 'results', 'pivots', 'processes', 'modules', 'wallets', 'keystores', 'browser_storage'].includes(key));
+                        const rows = entries.map(([key, value]) => `<div class="rounded-lg border border-c2-border bg-c2-bg/60 p-3"><div class="text-[10px] uppercase tracking-wider text-c2-text-muted">${htmlEscape(key.replaceAll('_', ' '))}</div><div class="mt-1 text-sm text-c2-text break-words">${htmlEscape(typeof value === 'object' ? JSON.stringify(value) : String(value))}</div></div>`).join('');
+                        const sections = ['results', 'pivots', 'processes', 'modules', 'wallets', 'keystores', 'browser_storage'].filter(key => payload[key] !== undefined).map(key => {
+                            const value = payload[key];
+                            const items = Array.isArray(value) ? value : Object.entries(value || {}).map(([name, item]) => ({name, value: item}));
+                            const open = items.length <= 8 ? ' open' : '';
+                            return `<details class="mt-4 rounded-lg border border-c2-border bg-c2-bg/40"${open}><summary class="cursor-pointer px-3 py-2 text-xs uppercase tracking-wider text-c2-text-muted">${htmlEscape(key.replaceAll('_', ' '))} <span class="text-c2-primary">(${items.length})</span></summary><div class="max-h-80 overflow-auto p-3"><div class="grid grid-cols-1 md:grid-cols-2 gap-2">${items.slice(0, 100).map(item => `<div class="rounded-lg border border-c2-border bg-c2-bg/60 p-3 text-xs font-mono text-c2-text break-words">${htmlEscape(typeof item === 'object' ? JSON.stringify(item) : String(item))}</div>`).join('')}</div>${items.length > 100 ? `<p class="mt-2 text-xs text-c2-text-muted">Showing 100 of ${items.length} items.</p>` : ''}</div></details>`;
+                        }).join('');
+                        target.innerHTML = `<div class="rounded-xl border ${ok ? 'border-c2-primary/30' : 'border-c2-danger/30'} bg-c2-bg p-4"><div class="flex items-center justify-between mb-4"><h3 class="font-semibold text-c2-text">${htmlEscape(String(title))}</h3><span class="text-xs font-mono ${ok ? 'text-c2-primary' : 'text-c2-danger'}">${ok ? 'completed' : 'failed'}</span></div>${rows ? `<div class="grid grid-cols-1 md:grid-cols-2 gap-3">${rows}</div>` : ''}${sections}${!rows && !sections ? '<p class="text-sm text-c2-text-muted">No details returned.</p>' : ''}</div>`;
+                    } catch (_) {}
+                }
+            }
+            if (e.detail.target.id === 'detail-content') {
+                document.getElementById('detail-panel').classList.remove('hidden');
+                document.getElementById('detail-panel').style.display = 'block';
+            }
+            if (document.getElementById('agent-list')) {
+                loadInitialAgents();
+            }
+        });
+
+        document.body.addEventListener('htmx:beforeRequest', (e) => {
+            const form = e.detail.elt?.tagName === 'FORM' ? e.detail.elt : e.detail.elt?.closest('form');
+            if (!form || !form.querySelector('input[name="module"]')) return;
+            const button = form.querySelector('button[type="submit"]');
+            const targetId = form.getAttribute('hx-target')?.replace('#', '');
+            const result = targetId ? document.getElementById(targetId) : null;
+            if (result?.dataset.executing === '1') return;
+            if (result) { result.dataset.executing = '1'; result.classList.remove('hidden'); result.innerHTML = '<div class="rounded-lg border border-c2-primary/30 bg-c2-bg p-4 text-sm font-mono text-c2-primary">Executing...</div>'; }
+            if (button) { button.disabled = true; button.dataset.originalText = button.textContent; button.textContent = 'Executing...'; }
+        });
+
+        document.body.addEventListener('htmx:afterRequest', (e) => {
+            const form = e.detail.elt?.tagName === 'FORM' ? e.detail.elt : e.detail.elt?.closest('form');
+            if (!form || !form.querySelector('input[name="module"]')) return;
+            const button = form.querySelector('button[type="submit"]');
+            const targetId = form.getAttribute('hx-target')?.replace('#', '');
+            const result = targetId ? document.getElementById(targetId) : null;
+            if (result) result.dataset.executing = '0';
+            if (button) { button.disabled = false; button.textContent = button.dataset.originalText || 'Execute'; }
+        });
+
+        document.body.addEventListener('htmx:beforeRequest', (e) => {
+            if (e.detail.target.closest('.nav-item')) {
+                document.querySelectorAll('.nav-item').forEach(el => el.classList.remove('bg-c2-primary-dim', 'border-c2-primary/20', 'text-c2-text'));
+                e.detail.target.closest('.nav-item').classList.add('bg-c2-primary-dim', 'border-c2-primary/20', 'text-c2-text');
+            }
+        });
+        document.addEventListener('input', (event) => {
+            if (event.target.id === 'agent-search') renderFilteredAgents();
+        });
+        document.addEventListener('change', (event) => {
+            if (event.target.id === 'agent-status-filter') renderFilteredAgents();
+        });
+    </script>
+</body>
+</html>

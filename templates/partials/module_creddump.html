@@ -1,0 +1,60 @@
+<div class="bg-c2-surface-elevated/50 border border-c2-border rounded-xl p-6">
+    <div class="flex items-center justify-between mb-6">
+        <h2 class="text-lg font-semibold text-c2-text">Credential Dump</h2>
+    </div>
+
+    <form hx-post="/api/module" hx-target="#module-result" hx-swap="innerHTML" class="space-y-4">
+        <input type="hidden" name="agent_id" value="{{ request.query_params.get('agent_id', '') }}">
+        <input type="hidden" name="module" value="creddump">
+
+        <div>
+            <label class="block text-xs font-medium text-c2-text-muted uppercase tracking-wider mb-2">Sources (comma-separated)</label>
+            <div class="flex flex-wrap gap-2">
+                <label class="flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" name="sources" value="browser" checked class="w-4 h-4 accent-c2-primary rounded border-c2-border bg-c2-bg"> <span class="text-sm">Browser</span>
+                </label>
+                <label class="flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" name="sources" value="ssh" checked class="w-4 h-4 accent-c2-primary rounded border-c2-border bg-c2-bg"> <span class="text-sm">SSH Keys</span>
+                </label>
+                <label class="flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" name="sources" value="keyring" class="w-4 h-4 accent-c2-primary rounded border-c2-border bg-c2-bg"> <span class="text-sm">Keyring</span>
+                </label>
+                <label class="flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" name="sources" value="sudo" class="w-4 h-4 accent-c2-primary rounded border-c2-border bg-c2-bg"> <span class="text-sm">Sudo Tokens</span>
+                </label>
+                <label class="flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" name="sources" value="dpapi" class="w-4 h-4 accent-c2-primary rounded border-c2-border bg-c2-bg"> <span class="text-sm">DPAPI (Win)</span>
+                </label>
+                <label class="flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" name="sources" value="credman" class="w-4 h-4 accent-c2-primary rounded border-c2-border bg-c2-bg"> <span class="text-sm">CredMan (Win)</span>
+                </label>
+                <label class="flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" name="sources" value="wifi" class="w-4 h-4 accent-c2-primary rounded border-c2-border bg-c2-bg"> <span class="text-sm">WiFi (Win)</span>
+                </label>
+                <label class="flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" name="sources" value="sam" class="w-4 h-4 accent-c2-primary rounded border-c2-border bg-c2-bg"> <span class="text-sm">SAM/NTDS (Win)</span>
+                </label>
+            </div>
+        </div>
+
+        <button type="submit" class="w-full py-3 px-4 bg-c2-warning text-c2-bg font-semibold rounded-xl hover:bg-c2-warning-hover transition-all">Dump Credentials</button>
+    </form>
+
+    <div id="module-result" class="hidden mt-4"></div>
+</div>
+
+<script>
+    document.body.addEventListener('htmx:afterSwap', (e) => {
+        if (e.detail.target.id === 'module-result' && e.detail.target.innerHTML.includes('results')) {
+            try {
+                const data = JSON.parse(e.detail.target.querySelector('pre')?.textContent || '{}');
+                if (data.results) {
+                    const pre = document.createElement('pre');
+                    pre.className = 'mt-4 p-4 bg-c2-bg border border-c2-border rounded-lg font-mono text-sm max-h-96 overflow-auto';
+                    pre.textContent = JSON.stringify(data.results, null, 2);
+                    e.detail.target.appendChild(pre);
+                }
+            } catch {}
+        }
+    });
+</script>
